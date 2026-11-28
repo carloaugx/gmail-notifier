@@ -1739,6 +1739,36 @@ impl SettingsDialogApp {
                 },
             );
         });
+
+        ui.add_space(14.0);
+        ui.label(bold_text("ABOUT", 11.5, p.section_label));
+        ui.add_space(6.0);
+
+        adwaita_card_frame(&p, 14).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            preference_row(
+                ui,
+                "Gmail Notifier",
+                "Another Gmail Notifier for Linux — MIT License",
+                &p,
+                |ui| {
+                    egui::Frame::NONE
+                        .fill(p.badge_bg)
+                        .corner_radius(egui::CornerRadius::same(10))
+                        .inner_margin(egui::Margin::symmetric(10, 4))
+                        .show(ui, |ui| {
+                            ui.label(bold_text(
+                                &format!("v{}", env!("CARGO_PKG_VERSION")),
+                                11.5,
+                                p.badge_fg,
+                            ));
+                        });
+                    if ui.button("GitHub").clicked() {
+                        let _ = open::that(env!("CARGO_PKG_REPOSITORY"));
+                    }
+                },
+            );
+        });
     }
 }
 
