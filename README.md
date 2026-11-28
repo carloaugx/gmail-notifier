@@ -3,9 +3,9 @@
 **Another Gmail Notifier for Linux** — a lightweight standalone application written in **native Rust** with zero C `-dev` build dependencies.
 
 <p align="center">
-  <img src="assets/screenshots/dock.png" alt="Gmail Notifier icon running on Linux Dock" width="240" />
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="assets/screenshots/settings.png" alt="Gmail Notifier Settings (GNOME Adwaita Light)" width="420" />
+  <img src="assets/screenshots/dock.png" alt="Gmail Notifier icon running on Linux Dock" height="320" />
+  &nbsp;&nbsp;&nbsp;
+  <img src="assets/screenshots/settings.png" alt="Gmail Notifier Settings (GNOME Adwaita Light)" height="320" />
 </p>
 
 ## Features
