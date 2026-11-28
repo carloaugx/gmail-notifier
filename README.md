@@ -2,6 +2,12 @@
 
 **Another Gmail Notifier for Linux** — a lightweight standalone application written in **native Rust** with zero C `-dev` build dependencies.
 
+<p align="center">
+  <img src="assets/screenshots/dock.png" alt="Gmail Notifier icon running on Linux Dock" width="240" />
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="assets/screenshots/settings.png" alt="Gmail Notifier Settings (GNOME Adwaita Light)" width="420" />
+</p>
+
 ## Features
 
 - **Dock unread badge** via D-Bus (`com.canonical.Unity.LauncherEntry`, supported by Dash to Panel, Dash to Dock, Ubuntu Dock, KDE Plasma, Plank, Cinnamon)
@@ -10,7 +16,7 @@
 - **Clickable native desktop notifications with system alert sound** (`org.freedesktop.Notifications` + Freedesktop sound theme `message-new-instant`), plus a one-click **Test notification & sound** button
 - **Fast live Gmail API polling** — single real-time `in:inbox is:unread` query with optional **Primary inbox only** filter (ignores Promotions, Social & Updates) and parallel metadata fetching for new emails
 - **Secure OAuth2 + PKCE login** in your browser (`gmail.readonly` read-only scope, `0600` local token storage)
-- **GNOME Adwaita Light / Dark styling** — automatically follows your desktop color scheme (via XDG Desktop Portal / `gsettings`) with rounded Adwaita CSD headerbars and Papirus-inspired flat icons
+- **GNOME Adwaita Light / Dark styling** — automatically follows your desktop color scheme (via XDG Desktop Portal / `gsettings`), uses your system sans-serif regular & bold fonts, features a compact tabbed Settings UI (`General | Account | Desktop`) with Adwaita pill switches, rounded CSD headerbars, and Papirus-inspired flat icons
 - **AppImage (Gear Lever ready) & Flatpak** packaging included
 
 ## Modular Architecture

@@ -8,7 +8,7 @@
   <developer id="io.github.gmail_notifier">
     <name>Gmail Notifier Contributors</name>
   </developer>
-  <url type="homepage">https://github.com/gmail-notifier/gmail-notifier</url>
+  <url type="homepage">https://github.com/carloaugx/gmail-notifier</url>
   <description>
     <p>
       A lightweight standalone Gmail monitor for Linux written in native Rust.
@@ -27,6 +27,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.1.1" date="2026-11-28">
+      <description>
+        <p>Redesigned GNOME Adwaita tabbed Settings UI (General, Account, Desktop) with native system fonts, pill toggle switches, and zero scrolling.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-11-28">
       <description>
         <p>Initial release with Gmail API OAuth2 + PKCE, Dock unread badge, System Tray indicator, native desktop notifications, and AppImage/Flatpak packaging.</p>

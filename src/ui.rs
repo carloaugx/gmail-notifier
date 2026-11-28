@@ -16,8 +16,90 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 // ============================================================================
-// System Theme Detection & GNOME Adwaita (GTK4 / libadwaita) Styling + CSD
+// System Theme, Fonts & GNOME Adwaita (libadwaita) Styling + Widgets
 // ============================================================================
+
+const BOLD_FONT_FAMILY: &str = "system_bold";
+
+fn bold_font(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name(BOLD_FONT_FAMILY.into()))
+}
+
+fn bold_text(text: impl Into<String>, size: f32, color: egui::Color32) -> egui::RichText {
+    egui::RichText::new(text)
+        .font(bold_font(size))
+        .color(color)
+}
+
+fn resolve_font_path(pattern: &str) -> Option<String> {
+    let out = Command::new("fc-match")
+        .args(["-f", "%{file}", pattern])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if path.is_empty() {
+        None
+    } else {
+        Some(path)
+    }
+}
+
+/// Loads the desktop's native sans-serif regular + bold fonts (e.g. Noto Sans / Cantarell)
+/// when available, falling back cleanly to egui's bundled fonts otherwise.
+fn configure_system_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+
+    let regular_loaded = resolve_font_path("sans-serif")
+        .and_then(|p| std::fs::read(p).ok())
+        .map(|bytes| {
+            fonts.font_data.insert(
+                "sys_regular".to_owned(),
+                Arc::new(egui::FontData::from_owned(bytes)),
+            );
+            fonts
+                .families
+                .entry(egui::FontFamily::Proportional)
+                .or_default()
+                .insert(0, "sys_regular".to_owned());
+        })
+        .is_some();
+
+    let bold_loaded = resolve_font_path("sans-serif:bold")
+        .and_then(|p| std::fs::read(p).ok())
+        .map(|bytes| {
+            fonts.font_data.insert(
+                "sys_bold".to_owned(),
+                Arc::new(egui::FontData::from_owned(bytes)),
+            );
+            let mut bold_chain = vec!["sys_bold".to_owned()];
+            if regular_loaded {
+                bold_chain.push("sys_regular".to_owned());
+            }
+            if let Some(default_prop) = fonts.families.get(&egui::FontFamily::Proportional) {
+                bold_chain.extend(default_prop.iter().cloned());
+            }
+            fonts
+                .families
+                .insert(egui::FontFamily::Name(BOLD_FONT_FAMILY.into()), bold_chain);
+        })
+        .is_some();
+
+    if !bold_loaded {
+        let fallback = fonts
+            .families
+            .get(&egui::FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default();
+        fonts
+            .families
+            .insert(egui::FontFamily::Name(BOLD_FONT_FAMILY.into()), fallback);
+    }
+
+    ctx.set_fonts(fonts);
+}
 
 fn detect_system_dark_mode() -> bool {
     // 1. Query XDG Desktop Portal over session D-Bus (works natively, in AppImage, and in Flatpak)
@@ -82,6 +164,7 @@ async fn query_portal_dark_mode() -> Option<bool> {
     Some(val == 1)
 }
 
+#[derive(Clone, Copy)]
 struct AdwaitaPalette {
     dark: bool,
     window_bg: egui::Color32,
@@ -91,9 +174,20 @@ struct AdwaitaPalette {
     divider: egui::Color32,
     text: egui::Color32,
     muted: egui::Color32,
+    section_label: egui::Color32,
+    tab_track: egui::Color32,
+    tab_active: egui::Color32,
     btn_circle: egui::Color32,
     btn_circle_hover: egui::Color32,
     accent: egui::Color32,
+    accent_hover: egui::Color32,
+    badge_bg: egui::Color32,
+    badge_fg: egui::Color32,
+    danger_bg: egui::Color32,
+    danger_hover: egui::Color32,
+    danger_fg: egui::Color32,
+    success: egui::Color32,
+    switch_off: egui::Color32,
 }
 
 impl AdwaitaPalette {
@@ -102,29 +196,51 @@ impl AdwaitaPalette {
             Self {
                 dark: true,
                 window_bg: egui::Color32::from_rgb(36, 36, 36),
-                header_bg: egui::Color32::from_rgb(48, 48, 48),
+                header_bg: egui::Color32::from_rgb(46, 46, 46),
                 card_bg: egui::Color32::from_rgb(48, 48, 48),
-                border: egui::Color32::from_rgb(66, 66, 66),
-                divider: egui::Color32::from_rgb(58, 58, 58),
+                border: egui::Color32::from_rgb(68, 68, 68),
+                divider: egui::Color32::from_rgb(60, 60, 60),
                 text: egui::Color32::from_rgb(245, 245, 245),
                 muted: egui::Color32::from_rgb(165, 168, 174),
+                section_label: egui::Color32::from_rgb(180, 184, 190),
+                tab_track: egui::Color32::from_rgb(34, 34, 34),
+                tab_active: egui::Color32::from_rgb(64, 64, 64),
                 btn_circle: egui::Color32::from_rgb(64, 64, 64),
                 btn_circle_hover: egui::Color32::from_rgb(82, 82, 82),
                 accent: egui::Color32::from_rgb(53, 132, 228),
+                accent_hover: egui::Color32::from_rgb(76, 148, 236),
+                badge_bg: egui::Color32::from_rgb(38, 62, 92),
+                badge_fg: egui::Color32::from_rgb(148, 200, 255),
+                danger_bg: egui::Color32::from_rgb(77, 35, 38),
+                danger_hover: egui::Color32::from_rgb(98, 42, 46),
+                danger_fg: egui::Color32::from_rgb(255, 128, 134),
+                success: egui::Color32::from_rgb(51, 209, 122),
+                switch_off: egui::Color32::from_rgb(88, 90, 96),
             }
         } else {
             Self {
                 dark: false,
-                window_bg: egui::Color32::from_rgb(250, 250, 250),
+                window_bg: egui::Color32::from_rgb(248, 248, 248),
                 header_bg: egui::Color32::from_rgb(255, 255, 255),
                 card_bg: egui::Color32::from_rgb(255, 255, 255),
-                border: egui::Color32::from_rgb(218, 218, 218),
-                divider: egui::Color32::from_rgb(232, 232, 232),
-                text: egui::Color32::from_rgb(46, 52, 54),
-                muted: egui::Color32::from_rgb(104, 110, 115),
-                btn_circle: egui::Color32::from_rgb(235, 235, 235),
-                btn_circle_hover: egui::Color32::from_rgb(218, 218, 218),
+                border: egui::Color32::from_rgb(220, 220, 222),
+                divider: egui::Color32::from_rgb(236, 236, 238),
+                text: egui::Color32::from_rgb(32, 36, 40),
+                muted: egui::Color32::from_rgb(102, 108, 116),
+                section_label: egui::Color32::from_rgb(94, 100, 108),
+                tab_track: egui::Color32::from_rgb(235, 235, 237),
+                tab_active: egui::Color32::from_rgb(255, 255, 255),
+                btn_circle: egui::Color32::from_rgb(235, 235, 237),
+                btn_circle_hover: egui::Color32::from_rgb(218, 218, 220),
                 accent: egui::Color32::from_rgb(53, 132, 228),
+                accent_hover: egui::Color32::from_rgb(28, 113, 216),
+                badge_bg: egui::Color32::from_rgb(236, 243, 252),
+                badge_fg: egui::Color32::from_rgb(28, 113, 216),
+                danger_bg: egui::Color32::from_rgb(251, 233, 233),
+                danger_hover: egui::Color32::from_rgb(246, 214, 214),
+                danger_fg: egui::Color32::from_rgb(192, 28, 40),
+                success: egui::Color32::from_rgb(38, 162, 105),
+                switch_off: egui::Color32::from_rgb(202, 205, 210),
             }
         }
     }
@@ -141,11 +257,10 @@ fn apply_adwaita_style(ctx: &egui::Context, palette: &AdwaitaPalette) {
     visuals.panel_fill = palette.window_bg;
     visuals.faint_bg_color = palette.card_bg;
     visuals.extreme_bg_color = if palette.dark {
-        egui::Color32::from_rgb(30, 30, 30)
+        egui::Color32::from_rgb(32, 32, 32)
     } else {
         egui::Color32::from_rgb(255, 255, 255)
     };
-    visuals.override_text_color = Some(palette.text);
     visuals.selection.bg_fill = palette.accent;
     visuals.selection.stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
     visuals.hyperlink_color = palette.accent;
@@ -153,17 +268,17 @@ fn apply_adwaita_style(ctx: &egui::Context, palette: &AdwaitaPalette) {
     let btn_bg = if palette.dark {
         egui::Color32::from_rgb(62, 62, 62)
     } else {
-        egui::Color32::from_rgb(235, 235, 235)
+        egui::Color32::from_rgb(235, 235, 237)
     };
     let btn_hover = if palette.dark {
         egui::Color32::from_rgb(76, 76, 76)
     } else {
-        egui::Color32::from_rgb(222, 222, 222)
+        egui::Color32::from_rgb(222, 222, 225)
     };
     let btn_active = if palette.dark {
         egui::Color32::from_rgb(90, 90, 90)
     } else {
-        egui::Color32::from_rgb(208, 208, 208)
+        egui::Color32::from_rgb(208, 208, 212)
     };
 
     visuals.widgets.noninteractive.bg_fill = palette.card_bg;
@@ -192,15 +307,106 @@ fn apply_adwaita_style(ctx: &egui::Context, palette: &AdwaitaPalette) {
     let mut style = (*ctx.style()).clone();
     style.visuals = visuals;
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-    style.spacing.button_padding = egui::vec2(10.0, 5.0);
+    style.spacing.button_padding = egui::vec2(12.0, 6.0);
     ctx.set_style(style);
 }
 
-/// Renders a crisp vector status dot + colored label (avoids missing Unicode `●` glyph boxes).
+/// Renders a crisp vector status dot + bold colored label.
 fn status_dot_label(ui: &mut egui::Ui, color: egui::Color32, text: &str) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 14.0), egui::Sense::hover());
-    ui.painter().circle_filled(rect.center(), 4.2, color);
-    ui.colored_label(color, text);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 16.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 4.5, color);
+    ui.label(bold_text(text, 13.5, color));
+}
+
+/// GNOME Adwaita-style pill toggle switch (`38x20`).
+fn adwaita_switch(ui: &mut egui::Ui, on: &mut bool, palette: &AdwaitaPalette) -> egui::Response {
+    let desired = egui::vec2(38.0, 21.0);
+    let (rect, mut response) = ui.allocate_exact_size(desired, egui::Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
+    let radius = rect.height() * 0.5;
+    let bg = if *on {
+        if response.hovered() {
+            palette.accent_hover
+        } else {
+            palette.accent
+        }
+    } else {
+        palette.switch_off
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, radius, bg);
+    let knob_x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), how_on);
+    let knob_center = egui::pos2(knob_x, rect.center().y);
+    painter.circle_filled(knob_center, radius - 2.5, egui::Color32::WHITE);
+    response
+}
+
+fn primary_button(ui: &mut egui::Ui, label: &str, palette: &AdwaitaPalette) -> egui::Response {
+    let btn = egui::Button::new(bold_text(label, 12.5, egui::Color32::WHITE))
+        .fill(palette.accent)
+        .stroke(egui::Stroke::NONE)
+        .corner_radius(egui::CornerRadius::same(7));
+    ui.add(btn)
+}
+
+fn destructive_button(ui: &mut egui::Ui, label: &str, palette: &AdwaitaPalette) -> egui::Response {
+    let btn = egui::Button::new(bold_text(label, 12.5, palette.danger_fg))
+        .fill(palette.danger_bg)
+        .stroke(egui::Stroke::NONE)
+        .corner_radius(egui::CornerRadius::same(7));
+    let mut resp = ui.add(btn);
+    if resp.hovered() {
+        ui.painter().rect_filled(
+            resp.rect,
+            egui::CornerRadius::same(7),
+            palette.danger_hover.gamma_multiply(0.35),
+        );
+        resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+fn adwaita_card_frame(palette: &AdwaitaPalette, margin: i8) -> egui::Frame {
+    egui::Frame::NONE
+        .fill(palette.card_bg)
+        .stroke(egui::Stroke::new(1.0_f32, palette.border))
+        .corner_radius(egui::CornerRadius::same(11))
+        .inner_margin(egui::Margin::same(margin))
+}
+
+fn row_divider(ui: &mut egui::Ui, palette: &AdwaitaPalette) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().line_segment(
+        [
+            egui::pos2(rect.left(), rect.center().y),
+            egui::pos2(rect.right(), rect.center().y),
+        ],
+        egui::Stroke::new(1.0_f32, palette.divider),
+    );
+}
+
+/// Renders a GNOME Adwaita boxed-list preference row (bold title + muted subtitle on left,
+/// right-aligned control on right).
+fn preference_row(
+    ui: &mut egui::Ui,
+    title: &str,
+    subtitle: &str,
+    palette: &AdwaitaPalette,
+    add_right: impl FnOnce(&mut egui::Ui),
+) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(38.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.5;
+            ui.label(bold_text(title, 13.0, palette.text));
+            ui.label(egui::RichText::new(subtitle).size(11.0).color(palette.muted));
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add_right);
+    });
 }
 
 #[derive(Clone, Copy)]
@@ -210,7 +416,6 @@ enum WindowButtonKind {
     Close,
 }
 
-/// Draws a GNOME Adwaita-style circular window control button (`—`, `□`, `×`).
 fn draw_adwaita_window_button(
     ui: &mut egui::Ui,
     center: egui::Pos2,
@@ -273,8 +478,6 @@ fn draw_adwaita_window_button(
     resp
 }
 
-/// Draws the three Adwaita window controls at the top-right of a header rect and returns
-/// `(minimize_clicked, maximize_clicked, close_clicked)`.
 fn draw_window_controls(
     ui: &mut egui::Ui,
     header_rect: egui::Rect,
@@ -298,14 +501,6 @@ fn draw_window_controls(
     (min_clicked, max_clicked, close_clicked)
 }
 
-fn adwaita_card_frame(palette: &AdwaitaPalette) -> egui::Frame {
-    egui::Frame::NONE
-        .fill(palette.card_bg)
-        .stroke(egui::Stroke::new(1.0_f32, palette.border))
-        .corner_radius(egui::CornerRadius::same(10))
-        .inner_margin(egui::Margin::same(10))
-}
-
 // ============================================================================
 // Dock-Anchor Browser Preview Window (`DockPreviewApp`)
 // ============================================================================
@@ -318,8 +513,6 @@ enum DockWindowState {
     Visible,
 }
 
-/// Lightweight Dock-anchor window rendering a sleek generic Chrome + Gmail browser preview
-/// matching the system's GNOME Adwaita light/dark theme and rounded corners.
 struct DockPreviewApp {
     bridge: UiBridge,
     palette: AdwaitaPalette,
@@ -385,7 +578,6 @@ impl DockPreviewApp {
         let st = self.bridge.status_snapshot();
         let dark = self.palette.dark;
 
-        // Chrome + Gmail Light/Dark colors matching GNOME's active theme
         let tab_bar_bg = if dark {
             egui::Color32::from_rgb(32, 33, 36)
         } else {
@@ -445,7 +637,6 @@ impl DockPreviewApp {
                 let full = ui.max_rect();
                 let painter = ui.painter().clone();
 
-                // === 1. CHROME TAB BAR (acts as draggable Adwaita CSD header) ===
                 let tab_bar_h = 38.0;
                 let tab_bar =
                     egui::Rect::from_min_size(full.min, egui::vec2(full.width(), tab_bar_h));
@@ -462,7 +653,6 @@ impl DockPreviewApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
 
-                // Active browser tab
                 let tab_rect = egui::Rect::from_min_size(
                     egui::pos2(full.left() + 12.0, full.top() + 8.0),
                     egui::vec2(178.0, tab_bar_h - 8.0),
@@ -504,7 +694,6 @@ impl DockPreviewApp {
                     muted,
                 );
 
-                // Adwaita circular window controls on right of tab bar
                 let (min_c, max_c, close_c) = draw_window_controls(ui, tab_bar, &self.palette);
                 if min_c || close_c {
                     self.minimize_now(ctx);
@@ -514,7 +703,6 @@ impl DockPreviewApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
                 }
 
-                // === 2. CHROME ADDRESS BAR ===
                 let addr_bar_h = 34.0;
                 let addr_bar = egui::Rect::from_min_size(
                     egui::pos2(full.left() + 1.0, tab_bar.bottom()),
@@ -522,20 +710,34 @@ impl DockPreviewApp {
                 );
                 painter.rect_filled(addr_bar, 0.0, active_tab_bg);
 
-                // Vector Back / Forward / Reload glyphs (avoids missing Unicode glyphs)
                 let nav_y = addr_bar.center().y;
                 let nav_stroke = egui::Stroke::new(1.4_f32, muted);
-                // Back arrow
                 let bx = addr_bar.left() + 18.0;
-                painter.line_segment([egui::pos2(bx - 4.0, nav_y), egui::pos2(bx + 4.0, nav_y)], nav_stroke);
-                painter.line_segment([egui::pos2(bx - 4.0, nav_y), egui::pos2(bx - 0.5, nav_y - 3.5)], nav_stroke);
-                painter.line_segment([egui::pos2(bx - 4.0, nav_y), egui::pos2(bx - 0.5, nav_y + 3.5)], nav_stroke);
-                // Forward arrow
+                painter.line_segment(
+                    [egui::pos2(bx - 4.0, nav_y), egui::pos2(bx + 4.0, nav_y)],
+                    nav_stroke,
+                );
+                painter.line_segment(
+                    [egui::pos2(bx - 4.0, nav_y), egui::pos2(bx - 0.5, nav_y - 3.5)],
+                    nav_stroke,
+                );
+                painter.line_segment(
+                    [egui::pos2(bx - 4.0, nav_y), egui::pos2(bx - 0.5, nav_y + 3.5)],
+                    nav_stroke,
+                );
                 let fx = addr_bar.left() + 38.0;
-                painter.line_segment([egui::pos2(fx - 4.0, nav_y), egui::pos2(fx + 4.0, nav_y)], nav_stroke);
-                painter.line_segment([egui::pos2(fx + 4.0, nav_y), egui::pos2(fx + 0.5, nav_y - 3.5)], nav_stroke);
-                painter.line_segment([egui::pos2(fx + 4.0, nav_y), egui::pos2(fx + 0.5, nav_y + 3.5)], nav_stroke);
-                // Reload circle
+                painter.line_segment(
+                    [egui::pos2(fx - 4.0, nav_y), egui::pos2(fx + 4.0, nav_y)],
+                    nav_stroke,
+                );
+                painter.line_segment(
+                    [egui::pos2(fx + 4.0, nav_y), egui::pos2(fx + 0.5, nav_y - 3.5)],
+                    nav_stroke,
+                );
+                painter.line_segment(
+                    [egui::pos2(fx + 4.0, nav_y), egui::pos2(fx + 0.5, nav_y + 3.5)],
+                    nav_stroke,
+                );
                 let rx = addr_bar.left() + 58.0;
                 painter.circle_stroke(egui::pos2(rx, nav_y), 4.0, nav_stroke);
 
@@ -552,7 +754,6 @@ impl DockPreviewApp {
                     muted,
                 );
 
-                // === 3. GMAIL WEB CONTENT AREA ===
                 let body = egui::Rect::from_min_max(
                     egui::pos2(full.left() + 1.0, addr_bar.bottom()),
                     egui::pos2(full.right() - 1.0, full.bottom() - 1.0),
@@ -582,7 +783,7 @@ impl DockPreviewApp {
                     egui::pos2(gmail_hdr.left() + 44.0, gmail_hdr.center().y),
                     egui::Align2::LEFT_CENTER,
                     "Gmail",
-                    egui::FontId::proportional(16.0),
+                    bold_font(15.5),
                     fg,
                 );
                 let search_pill = egui::Rect::from_min_max(
@@ -598,7 +799,6 @@ impl DockPreviewApp {
                     muted,
                 );
 
-                // Left sidebar
                 let sidebar_w = 104.0;
                 let content_top = gmail_hdr.bottom() + 4.0;
                 let compose_pill = egui::Rect::from_min_size(
@@ -614,7 +814,7 @@ impl DockPreviewApp {
                     compose_pill.center(),
                     egui::Align2::CENTER_CENTER,
                     "Compose",
-                    egui::FontId::proportional(11.5),
+                    bold_font(11.5),
                     egui::Color32::from_rgb(16, 32, 48),
                 );
 
@@ -627,7 +827,7 @@ impl DockPreviewApp {
                     egui::pos2(inbox_pill.left() + 12.0, inbox_pill.center().y),
                     egui::Align2::LEFT_CENTER,
                     "Inbox",
-                    egui::FontId::proportional(11.5),
+                    bold_font(11.5),
                     fg,
                 );
                 if st.unread_count > 0 {
@@ -635,7 +835,7 @@ impl DockPreviewApp {
                         egui::pos2(inbox_pill.right() - 10.0, inbox_pill.center().y),
                         egui::Align2::RIGHT_CENTER,
                         st.unread_count.to_string(),
-                        egui::FontId::proportional(11.0),
+                        bold_font(11.0),
                         fg,
                     );
                 }
@@ -651,7 +851,6 @@ impl DockPreviewApp {
                     );
                 }
 
-                // Main inbox card
                 let inbox_card = egui::Rect::from_min_max(
                     egui::pos2(body.left() + sidebar_w + 4.0, content_top),
                     egui::pos2(body.right() - 12.0, body.bottom() - 12.0),
@@ -698,7 +897,7 @@ impl DockPreviewApp {
                 );
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(action_area), |ui| {
                     ui.horizontal_centered(|ui| {
-                        if ui.button("Open Gmail in Browser").clicked() {
+                        if primary_button(ui, "Open Gmail in Browser", &self.palette).clicked() {
                             let _ = open::that(GMAIL_WEB_URL);
                             self.minimize_now(ctx);
                         }
@@ -744,8 +943,6 @@ impl eframe::App for DockPreviewApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_directives(ctx);
 
-        // Render 2 full frames first so GNOME Mutter captures a crisp Chrome+Gmail thumbnail
-        // before minimizing into the Dock.
         if self.dock_state == DockWindowState::Warmup {
             self.warmup_frames = self.warmup_frames.saturating_add(1);
             if self.warmup_frames >= 3 {
@@ -803,8 +1000,15 @@ impl eframe::App for DockPreviewApp {
 }
 
 // ============================================================================
-// Dedicated Settings Dialog (`--settings-dialog`) with GNOME Adwaita CSD
+// Proposal A: GNOME Adwaita Tabbed Settings Dialog (`General | Account | Desktop`)
 // ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsTab {
+    General,
+    Account,
+    Desktop,
+}
 
 enum UiAsyncEvent {
     OAuthSuccess(String),
@@ -814,11 +1018,12 @@ enum UiAsyncEvent {
 struct SettingsDialogApp {
     live_status: Arc<Mutex<DaemonStatus>>,
     palette: AdwaitaPalette,
+    active_tab: SettingsTab,
     cfg: AppConfig,
     show_secret: bool,
+    edit_oauth_creds: bool,
     json_import_input: String,
     show_json_import: bool,
-    show_advanced: bool,
     oauth_in_progress: bool,
     status_banner: Option<(bool, String)>,
     events: Arc<Mutex<Vec<UiAsyncEvent>>>,
@@ -834,15 +1039,21 @@ impl SettingsDialogApp {
         let tokens = load_tokens().unwrap_or(None);
         let has_local_tokens = tokens.is_some();
         let local_email = tokens.and_then(|t| t.account_email);
+        let needs_setup = !cfg.has_oauth_client() || !has_local_tokens;
 
         Self {
             live_status,
             palette,
+            active_tab: if needs_setup {
+                SettingsTab::Account
+            } else {
+                SettingsTab::General
+            },
+            edit_oauth_creds: !cfg.has_oauth_client(),
             cfg,
             show_secret: false,
             json_import_input: String::new(),
             show_json_import: false,
-            show_advanced: false,
             oauth_in_progress: false,
             status_banner: None,
             events: Arc::new(Mutex::new(Vec::new())),
@@ -904,15 +1115,13 @@ impl SettingsDialogApp {
                 UiAsyncEvent::OAuthSuccess(email) => {
                     self.oauth_in_progress = false;
                     self.has_local_tokens = true;
+                    self.edit_oauth_creds = false;
                     self.local_email = Some(email.clone());
-                    self.status_banner = Some((
-                        true,
-                        format!("Signed in as {email}! Monitoring started."),
-                    ));
+                    self.status_banner = Some((true, format!("Signed in as {email}.")));
                 }
                 UiAsyncEvent::OAuthError(err) => {
                     self.oauth_in_progress = false;
-                    self.status_banner = Some((false, format!("Google sign-in error: {err}")));
+                    self.status_banner = Some((false, format!("Sign-in error: {err}")));
                 }
             }
         }
@@ -933,6 +1142,7 @@ impl SettingsDialogApp {
 
     fn start_oauth_flow(&mut self, ctx: egui::Context) {
         if !self.cfg.has_oauth_client() {
+            self.edit_oauth_creds = true;
             self.status_banner = Some((
                 false,
                 "Please enter your Client ID first (or import credentials.json).".into(),
@@ -945,10 +1155,7 @@ impl SettingsDialogApp {
         }
 
         self.oauth_in_progress = true;
-        self.status_banner = Some((
-            true,
-            "Browser opened: complete Google sign-in to authorize the app…".into(),
-        ));
+        self.status_banner = Some((true, "Browser opened: complete Google sign-in...".into()));
 
         let cfg = self.cfg.clone();
         let events = self.events.clone();
@@ -989,6 +1196,550 @@ impl SettingsDialogApp {
         self.send_ipc(DaemonCommand::ReloadConfig);
         self.status_banner = Some((true, "Account disconnected.".into()));
     }
+
+    fn draw_header_tabs(&mut self, ui: &mut egui::Ui, header_rect: egui::Rect) {
+        let track_w = 276.0;
+        let track_h = 30.0;
+        let track_rect =
+            egui::Rect::from_center_size(header_rect.center(), egui::vec2(track_w, track_h));
+        let painter = ui.painter().clone();
+        painter.rect_filled(track_rect, 8.0, self.palette.tab_track);
+
+        let tabs = [
+            (SettingsTab::General, "General"),
+            (SettingsTab::Account, "Account"),
+            (SettingsTab::Desktop, "Desktop"),
+        ];
+        let seg_w = (track_w - 6.0) / 3.0;
+
+        for (i, (tab, label)) in tabs.iter().enumerate() {
+            let seg = egui::Rect::from_min_size(
+                egui::pos2(track_rect.left() + 3.0 + i as f32 * seg_w, track_rect.top() + 3.0),
+                egui::vec2(seg_w, track_h - 6.0),
+            );
+            let resp = ui.interact(seg, ui.id().with(("hdr_tab", i)), egui::Sense::click());
+            let is_active = self.active_tab == *tab;
+
+            if is_active {
+                painter.rect_filled(seg, 6.0, self.palette.tab_active);
+            } else if resp.hovered() {
+                painter.rect_filled(seg, 6.0, self.palette.tab_active.gamma_multiply(0.45));
+            }
+
+            let (font, color) = if is_active {
+                (bold_font(12.5), self.palette.text)
+            } else {
+                (egui::FontId::proportional(12.5), self.palette.muted)
+            };
+            painter.text(seg.center(), egui::Align2::CENTER_CENTER, *label, font, color);
+
+            if resp.clicked() {
+                self.active_tab = *tab;
+            }
+        }
+    }
+
+    fn render_general_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, st: &DaemonStatus) {
+        let p = self.palette;
+
+        // === HERO STATUS CARD ===
+        adwaita_card_frame(&p, 14).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+
+            let email_label = st
+                .account_email
+                .as_deref()
+                .or(self.local_email.as_deref())
+                .unwrap_or("No account connected");
+
+            ui.horizontal(|ui| {
+                let (dot_color, text) = if st.authenticated && st.last_error.is_none() {
+                    (p.success, "Running")
+                } else if st.last_error.is_some() {
+                    (egui::Color32::from_rgb(229, 165, 10), "Error")
+                } else {
+                    (p.muted, "Not signed in")
+                };
+                status_dot_label(ui, dot_color, text);
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new(email_label).size(13.0).color(p.text));
+
+                // Right-aligned unread pill badge
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (bg, fg, txt) = if st.unread_count > 0 {
+                        (
+                            p.danger_bg,
+                            p.danger_fg,
+                            format!("{} unread", st.unread_count),
+                        )
+                    } else {
+                        (p.badge_bg, p.badge_fg, "0 unread".to_string())
+                    };
+                    egui::Frame::NONE
+                        .fill(bg)
+                        .corner_radius(egui::CornerRadius::same(12))
+                        .inner_margin(egui::Margin::symmetric(12, 4))
+                        .show(ui, |ui| {
+                            ui.label(bold_text(txt, 12.0, fg));
+                        });
+                });
+            });
+
+            if let Some(err) = &st.last_error {
+                ui.label(egui::RichText::new(format!("Details: {err}")).size(11.0).color(p.danger_fg));
+            } else if let Some(ts) = &st.last_check {
+                ui.label(
+                    egui::RichText::new(format!("Last check: {ts}"))
+                        .size(11.0)
+                        .color(p.muted),
+                );
+            }
+
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if primary_button(ui, "Open Gmail", &p).clicked() {
+                    let _ = open::that(GMAIL_WEB_URL);
+                }
+                if ui
+                    .add_enabled(
+                        !st.is_checking,
+                        egui::Button::new(if st.is_checking {
+                            "Checking..."
+                        } else {
+                            "Check now"
+                        }),
+                    )
+                    .clicked()
+                {
+                    self.waiting_check_prev_seq = Some(st.check_seq);
+                    self.send_ipc(DaemonCommand::CheckNow);
+                    self.status_banner = Some((true, "Checking for new mail...".into()));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if destructive_button(ui, "Quit", &p).clicked() {
+                        self.send_ipc(DaemonCommand::Quit);
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                });
+            });
+        });
+
+        ui.add_space(12.0);
+        ui.label(bold_text("MONITORING & NOTIFICATIONS", 11.5, p.section_label));
+        ui.add_space(6.0);
+
+        // === ADWAITA BOXED LIST CARD ===
+        adwaita_card_frame(&p, 14).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 8.0;
+
+            preference_row(
+                ui,
+                "Check interval",
+                "How often to poll Gmail for unread emails",
+                &p,
+                |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut self.cfg.poll_interval_secs)
+                            .range(10..=3600)
+                            .suffix(" s"),
+                    );
+                },
+            );
+            row_divider(ui, &p);
+
+            preference_row(
+                ui,
+                "Primary inbox only",
+                "Ignore Promotions, Social & Updates tabs",
+                &p,
+                |ui| {
+                    adwaita_switch(ui, &mut self.cfg.primary_inbox_only, &p);
+                },
+            );
+            row_divider(ui, &p);
+
+            preference_row(
+                ui,
+                "Desktop notifications",
+                "Show banner when new emails arrive",
+                &p,
+                |ui| {
+                    adwaita_switch(ui, &mut self.cfg.notifications_enabled, &p);
+                    if ui.button("Test").clicked() {
+                        self.send_ipc(DaemonCommand::TestNotification {
+                            play_sound: self.cfg.play_sound,
+                        });
+                        self.status_banner = Some((true, "Test notification sent.".into()));
+                    }
+                },
+            );
+            row_divider(ui, &p);
+
+            preference_row(
+                ui,
+                "Notification sound",
+                "Play default system alert sound with notifications",
+                &p,
+                |ui| {
+                    adwaita_switch(ui, &mut self.cfg.play_sound, &p);
+                },
+            );
+            row_divider(ui, &p);
+
+            preference_row(
+                ui,
+                "Message preview snippet",
+                "Include sender and opening text in the banner",
+                &p,
+                |ui| {
+                    adwaita_switch(ui, &mut self.cfg.show_snippet, &p);
+                },
+            );
+            row_divider(ui, &p);
+
+            preference_row(
+                ui,
+                "Open Gmail on Dock click",
+                "Launch Gmail in browser when clicking the Dock icon",
+                &p,
+                |ui| {
+                    adwaita_switch(ui, &mut self.cfg.open_gmail_on_dock_click, &p);
+                },
+            );
+        });
+    }
+
+    fn render_account_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, st: &DaemonStatus) {
+        let p = self.palette;
+
+        ui.label(bold_text("GOOGLE ACCOUNT", 11.5, p.section_label));
+        ui.add_space(6.0);
+
+        adwaita_card_frame(&p, 14).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+
+            let email_label = st
+                .account_email
+                .as_deref()
+                .or(self.local_email.as_deref())
+                .unwrap_or("Not connected");
+
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(bold_text(email_label, 14.0, p.text));
+                    ui.label(
+                        egui::RichText::new(if self.has_local_tokens {
+                            "Connected via Gmail API OAuth2 (read-only)"
+                        } else {
+                            "Sign in with your Google account to start monitoring"
+                        })
+                        .size(11.5)
+                        .color(p.muted),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (dot, txt) = if self.has_local_tokens {
+                        (p.success, "Connected")
+                    } else {
+                        (p.muted, "Disconnected")
+                    };
+                    status_dot_label(ui, dot, txt);
+                });
+            });
+
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let label = if self.oauth_in_progress {
+                    "Waiting for browser..."
+                } else if self.has_local_tokens {
+                    "Re-authenticate with Google"
+                } else {
+                    "Sign in with Google (Browser)"
+                };
+                if ui
+                    .add_enabled(
+                        !self.oauth_in_progress,
+                        egui::Button::new(bold_text(label, 12.5, egui::Color32::WHITE))
+                            .fill(p.accent)
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(egui::CornerRadius::same(7)),
+                    )
+                    .clicked()
+                {
+                    self.start_oauth_flow(ctx.clone());
+                }
+
+                if self.has_local_tokens && destructive_button(ui, "Disconnect", &p).clicked() {
+                    self.disconnect_account();
+                }
+            });
+        });
+
+        ui.add_space(14.0);
+        ui.label(bold_text("OAUTH2 CREDENTIALS", 11.5, p.section_label));
+        ui.add_space(6.0);
+
+        adwaita_card_frame(&p, 14).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+
+            if self.cfg.has_oauth_client() && !self.edit_oauth_creds {
+                preference_row(
+                    ui,
+                    "Desktop OAuth2 client configured",
+                    "Client ID & Secret are hidden for privacy",
+                    &p,
+                    |ui| {
+                        if ui.button("Edit credentials").clicked() {
+                            self.edit_oauth_creds = true;
+                        }
+                    },
+                );
+            } else {
+                ui.label(
+                    egui::RichText::new(
+                        "Create a 'Desktop app' OAuth2 client in Google Cloud Console (with Gmail API enabled) and import credentials.json or enter them below.",
+                    )
+                    .size(11.5)
+                    .color(p.muted),
+                );
+                ui.add_space(8.0);
+
+                ui.horizontal(|ui| {
+                    if ui
+                        .link(if self.show_json_import {
+                            "[-] Hide credentials.json import"
+                        } else {
+                            "[+] Import from credentials.json"
+                        })
+                        .clicked()
+                    {
+                        self.show_json_import = !self.show_json_import;
+                    }
+                    if self.cfg.has_oauth_client() {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Hide fields").clicked() {
+                                self.edit_oauth_creds = false;
+                                self.show_json_import = false;
+                            }
+                        });
+                    }
+                });
+
+                if self.show_json_import {
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.json_import_input)
+                            .desired_rows(4)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Paste client_secret_*.json downloaded from Google Cloud..."),
+                    );
+                    if ui.button("Extract Client ID & Secret").clicked() {
+                        match parse_google_credentials_json(&self.json_import_input) {
+                            Ok((id, secret)) => {
+                                self.cfg.client_id = id;
+                                self.cfg.client_secret = secret;
+                                self.json_import_input.clear();
+                                self.show_json_import = false;
+                                self.status_banner = Some((
+                                    true,
+                                    "Credentials imported! Click 'Sign in with Google'.".into(),
+                                ));
+                            }
+                            Err(err) => {
+                                self.status_banner = Some((false, err.to_string()));
+                            }
+                        }
+                    }
+                    ui.add_space(8.0);
+                }
+
+                ui.add_space(4.0);
+                egui::Grid::new("oauth_grid")
+                    .num_columns(2)
+                    .spacing([10.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label(bold_text("Client ID", 12.0, p.text));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.cfg.client_id)
+                                .desired_width(385.0)
+                                .hint_text("xxxx.apps.googleusercontent.com"),
+                        );
+                        ui.end_row();
+
+                        ui.label(bold_text("Client Secret", 12.0, p.text));
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.cfg.client_secret)
+                                    .password(!self.show_secret)
+                                    .desired_width(315.0)
+                                    .hint_text("GOCSPX-..."),
+                            );
+                            if ui
+                                .button(if self.show_secret { "Hide" } else { "Show" })
+                                .clicked()
+                            {
+                                self.show_secret = !self.show_secret;
+                            }
+                        });
+                        ui.end_row();
+                    });
+            }
+        });
+    }
+
+    fn render_desktop_tab(&mut self, ui: &mut egui::Ui) {
+        let p = self.palette;
+
+        ui.label(bold_text("DOCK & LAUNCHER", 11.5, p.section_label));
+        ui.add_space(6.0);
+
+        adwaita_card_frame(&p, 14).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 8.0;
+
+            ui.horizontal(|ui| {
+                let (dot_color, text) = if let Some(ext) = &self.desktop_status.managed_by_external
+                {
+                    (p.success, format!("Managed externally ({ext})"))
+                } else if self.desktop_status.self_installed {
+                    (p.success, "Integrated with Dock & App Menu".to_string())
+                } else {
+                    (p.muted, "Not integrated yet".to_string())
+                };
+                status_dot_label(ui, dot_color, &text);
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let pkg_tag = if self.desktop_status.running_as_flatpak {
+                        Some("Flatpak")
+                    } else if self.desktop_status.running_as_appimage {
+                        Some("AppImage")
+                    } else {
+                        None
+                    };
+                    if let Some(tag) = pkg_tag {
+                        egui::Frame::NONE
+                            .fill(p.badge_bg)
+                            .corner_radius(egui::CornerRadius::same(10))
+                            .inner_margin(egui::Margin::symmetric(10, 3))
+                            .show(ui, |ui| {
+                                ui.label(bold_text(tag, 11.0, p.badge_fg));
+                            });
+                    }
+                });
+            });
+
+            if self.desktop_status.managed_by_external.is_some() {
+                ui.label(
+                    egui::RichText::new(
+                        "Dock badge and window icon are automatically bound to your Gear Lever / Flatpak launcher.",
+                    )
+                    .size(11.5)
+                    .color(p.muted),
+                );
+            }
+
+            if !self.desktop_status.running_as_flatpak {
+                row_divider(ui, &p);
+                let mut autostart = self.desktop_status.autostart_enabled;
+                preference_row(
+                    ui,
+                    "Start automatically on login",
+                    "Launch Gmail Notifier minimized in the Dock at session startup",
+                    &p,
+                    |ui| {
+                        if adwaita_switch(ui, &mut autostart, &p).changed() {
+                            match integration::set_autostart(autostart) {
+                                Ok(()) => {
+                                    self.desktop_status = integration::inspect_integration();
+                                    let msg = if autostart {
+                                        "Autostart on login enabled."
+                                    } else {
+                                        "Autostart on login disabled."
+                                    };
+                                    self.status_banner = Some((true, msg.into()));
+                                }
+                                Err(err) => {
+                                    self.status_banner = Some((false, err));
+                                }
+                            }
+                        }
+                    },
+                );
+            }
+
+            if self.desktop_status.managed_by_external.is_none() {
+                row_divider(ui, &p);
+                preference_row(
+                    ui,
+                    "Auto-sync Dock entry on startup",
+                    "Keep launcher path updated if you move the AppImage",
+                    &p,
+                    |ui| {
+                        adwaita_switch(ui, &mut self.cfg.auto_integrate_desktop, &p);
+                    },
+                );
+
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Install / update Dock entry").clicked() {
+                        self.cfg.auto_integrate_desktop = true;
+                        let _ = save_config(&self.cfg);
+                        match integration::install_desktop_integration() {
+                            Ok(st) => {
+                                self.desktop_status = st;
+                                self.status_banner = Some((
+                                    true,
+                                    "Dock entry installed! You can now pin Gmail Notifier.".into(),
+                                ));
+                            }
+                            Err(err) => {
+                                self.status_banner = Some((false, err));
+                            }
+                        }
+                    }
+
+                    if self.desktop_status.self_installed
+                        && destructive_button(ui, "Remove integration", &p).clicked()
+                    {
+                        self.cfg.auto_integrate_desktop = false;
+                        let _ = save_config(&self.cfg);
+                        match integration::uninstall_desktop_integration() {
+                            Ok(()) => {
+                                self.desktop_status = integration::inspect_integration();
+                                self.status_banner = Some((
+                                    true,
+                                    "Desktop entry, icon, and autostart removed.".into(),
+                                ));
+                            }
+                            Err(err) => {
+                                self.status_banner = Some((false, err));
+                            }
+                        }
+                    }
+                });
+            }
+        });
+
+        ui.add_space(14.0);
+        ui.label(bold_text("ADVANCED", 11.5, p.section_label));
+        ui.add_space(6.0);
+
+        adwaita_card_frame(&p, 14).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            preference_row(
+                ui,
+                "Fallback Desktop Entry ID",
+                "Used for D-Bus Unity LauncherEntry badge if not managed externally",
+                &p,
+                |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.cfg.desktop_id).desired_width(190.0),
+                    );
+                },
+            );
+        });
+    }
 }
 
 impl eframe::App for SettingsDialogApp {
@@ -1010,7 +1761,7 @@ impl eframe::App for SettingsDialogApp {
                 } else if let Some(ts) = &st.last_check {
                     self.status_banner = Some((
                         true,
-                        format!("Check completed at {ts} ({} unread).", st.unread_count),
+                        format!("Updated at {ts} ({} unread).", st.unread_count),
                     ));
                 } else {
                     self.status_banner = None;
@@ -1030,11 +1781,10 @@ impl eframe::App for SettingsDialogApp {
             .frame(window_frame)
             .show(ctx, |ui| {
                 let full = ui.max_rect();
-                let header_h = 44.0;
+                let header_h = 46.0;
                 let header_rect =
                     egui::Rect::from_min_size(full.min, egui::vec2(full.width(), header_h));
 
-                // Adwaita HeaderBar background + subtle bottom divider
                 let painter = ui.painter().clone();
                 painter.rect_filled(
                     header_rect,
@@ -1054,33 +1804,33 @@ impl eframe::App for SettingsDialogApp {
                     egui::Stroke::new(1.0_f32, self.palette.divider),
                 );
 
-                // Drag & double-click area on HeaderBar
-                let drag_rect = egui::Rect::from_min_max(
+                // Dragging empty areas of HeaderBar moves the window
+                let drag_left = egui::Rect::from_min_max(
                     header_rect.min,
+                    egui::pos2(header_rect.center().x - 142.0, header_rect.bottom()),
+                );
+                let drag_right = egui::Rect::from_min_max(
+                    egui::pos2(header_rect.center().x + 142.0, header_rect.top()),
                     egui::pos2(header_rect.right() - 108.0, header_rect.bottom()),
                 );
-                let drag_resp = ui.interact(
-                    drag_rect,
-                    ui.id().with("settings_drag"),
-                    egui::Sense::click_and_drag(),
-                );
-                if drag_resp.drag_started_by(egui::PointerButton::Primary) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                }
-                if drag_resp.double_clicked() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_maximized));
+                for (idx, rect) in [drag_left, drag_right].iter().enumerate() {
+                    let resp = ui.interact(
+                        *rect,
+                        ui.id().with(("hdr_drag", idx)),
+                        egui::Sense::click_and_drag(),
+                    );
+                    if resp.drag_started_by(egui::PointerButton::Primary) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
+                    if resp.double_clicked() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_maximized));
+                    }
                 }
 
-                // Centered Adwaita HeaderBar title
-                painter.text(
-                    header_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "Gmail Notifier",
-                    egui::FontId::proportional(14.5),
-                    self.palette.text,
-                );
+                // Segmented ViewSwitcher tabs centered in HeaderBar
+                self.draw_header_tabs(ui, header_rect);
 
-                // Right-aligned circular Adwaita window controls
+                // Right-aligned Adwaita circular window controls
                 let (min_c, max_c, close_c) = draw_window_controls(ui, header_rect, &self.palette);
                 if min_c {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
@@ -1098,11 +1848,8 @@ impl eframe::App for SettingsDialogApp {
                         egui::pos2(full.right() - 14.0, full.bottom() - 14.0),
                         full.max,
                     );
-                    let grip_resp = ui.interact(
-                        grip_rect,
-                        ui.id().with("resize_se"),
-                        egui::Sense::drag(),
-                    );
+                    let grip_resp =
+                        ui.interact(grip_rect, ui.id().with("resize_se"), egui::Sense::drag());
                     if grip_resp.hovered() {
                         ctx.set_cursor_icon(egui::CursorIcon::ResizeNwSe);
                     }
@@ -1113,8 +1860,8 @@ impl eframe::App for SettingsDialogApp {
                     }
                 }
 
-                // Pinned bottom action bar (never covered by scrollbar)
-                let footer_h = 56.0;
+                // Pinned bottom action bar
+                let footer_h = 52.0;
                 let footer_top = full.bottom() - footer_h;
                 painter.line_segment(
                     [
@@ -1124,458 +1871,51 @@ impl eframe::App for SettingsDialogApp {
                     egui::Stroke::new(1.0_f32, self.palette.divider),
                 );
 
-                // Scrollable Settings content between HeaderBar and Footer
+                // Tab content area
                 let content_rect = egui::Rect::from_min_max(
-                    egui::pos2(full.left() + 16.0, header_rect.bottom() + 10.0),
-                    egui::pos2(full.right() - 16.0, footer_top - 8.0),
+                    egui::pos2(full.left() + 18.0, header_rect.bottom() + 14.0),
+                    egui::pos2(full.right() - 18.0, footer_top - 10.0),
                 );
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content_rect), |ui| {
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new("Another Gmail Notifier for Linux")
-                                .color(self.palette.muted)
-                                .small(),
-                        );
-                        ui.add_space(6.0);
-
-                        // === LIVE STATUS SECTION ===
-                        adwaita_card_frame(&self.palette).show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.strong("Current Status");
-                            ui.add_space(4.0);
-
-                            let email_label = st
-                                .account_email
-                                .as_deref()
-                                .or(self.local_email.as_deref())
-                                .unwrap_or("No account connected");
-                            ui.horizontal(|ui| {
-                                let (dot_color, text) = if st.authenticated && st.last_error.is_none()
-                                {
-                                    (egui::Color32::from_rgb(38, 162, 105), "Running")
-                                } else if st.last_error.is_some() {
-                                    (egui::Color32::from_rgb(229, 165, 10), "Error")
-                                } else {
-                                    (self.palette.muted, "Waiting for sign-in")
-                                };
-                                status_dot_label(ui, dot_color, text);
-                                ui.separator();
-                                ui.label(email_label);
-                            });
-
-                            ui.horizontal(|ui| {
-                                let badge_color = if st.unread_count > 0 {
-                                    egui::Color32::from_rgb(224, 27, 36)
-                                } else {
-                                    self.palette.muted
-                                };
-                                let unread_text = if st.unread_count == 1 {
-                                    "1 unread email".to_string()
-                                } else {
-                                    format!("{} unread emails", st.unread_count)
-                                };
-                                ui.colored_label(
-                                    badge_color,
-                                    egui::RichText::new(unread_text).strong(),
-                                );
-                                if let Some(ts) = &st.last_check {
-                                    ui.separator();
-                                    ui.label(
-                                        egui::RichText::new(format!("Last check: {ts}"))
-                                            .color(self.palette.muted)
-                                            .small(),
-                                    );
-                                }
-                            });
-
-                            if let Some(err) = &st.last_error {
-                                ui.colored_label(
-                                    egui::Color32::from_rgb(198, 70, 0),
-                                    egui::RichText::new(format!("Details: {err}")).small(),
-                                );
-                            }
-
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                if ui.button("Open Gmail").clicked() {
-                                    let _ = open::that(GMAIL_WEB_URL);
-                                }
-                                if ui
-                                    .add_enabled(
-                                        !st.is_checking,
-                                        egui::Button::new(if st.is_checking {
-                                            "Checking..."
-                                        } else {
-                                            "Check now"
-                                        }),
-                                    )
-                                    .clicked()
-                                {
-                                    self.waiting_check_prev_seq = Some(st.check_seq);
-                                    self.send_ipc(DaemonCommand::CheckNow);
-                                    self.status_banner =
-                                        Some((true, "Checking for new mail...".into()));
-                                }
-                                if ui.button("Quit app").clicked() {
-                                    self.send_ipc(DaemonCommand::Quit);
-                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                                }
-                            });
+                        .show(ui, |ui| match self.active_tab {
+                            SettingsTab::General => self.render_general_tab(ui, ctx, &st),
+                            SettingsTab::Account => self.render_account_tab(ui, ctx, &st),
+                            SettingsTab::Desktop => self.render_desktop_tab(ui),
                         });
+                });
 
-                        ui.add_space(8.0);
-
-                        // === GOOGLE ACCOUNT (OAUTH2) SECTION ===
-                        adwaita_card_frame(&self.palette).show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.strong("Google Account (Gmail API OAuth2)");
-                            ui.add_space(4.0);
-                            ui.label(
-                                egui::RichText::new(
-                                    "Create a 'Desktop app' OAuth2 client in Google Cloud Console (with Gmail API enabled) and paste your credentials below.",
-                                )
-                                .color(self.palette.muted)
-                                .small(),
-                            );
-                            ui.add_space(4.0);
-
-                            if ui
-                                .link(if self.show_json_import {
-                                    "[-] Hide quick credentials.json import"
-                                } else {
-                                    "[+] Import by pasting credentials.json contents"
-                                })
-                                .clicked()
-                            {
-                                self.show_json_import = !self.show_json_import;
-                            }
-
-                            if self.show_json_import {
-                                ui.add(
-                                    egui::TextEdit::multiline(&mut self.json_import_input)
-                                        .desired_rows(4)
-                                        .desired_width(f32::INFINITY)
-                                        .hint_text("Paste the contents of client_secret_*.json downloaded from Google Cloud..."),
-                                );
-                                if ui.button("Extract Client ID & Secret").clicked() {
-                                    match parse_google_credentials_json(&self.json_import_input) {
-                                        Ok((id, secret)) => {
-                                            self.cfg.client_id = id;
-                                            self.cfg.client_secret = secret;
-                                            self.json_import_input.clear();
-                                            self.show_json_import = false;
-                                            self.status_banner = Some((
-                                                true,
-                                                "Credentials imported! Now click 'Sign in with Google'.".into(),
-                                            ));
-                                        }
-                                        Err(err) => {
-                                            self.status_banner = Some((false, err.to_string()));
-                                        }
-                                    }
-                                }
-                                ui.add_space(6.0);
-                            }
-
-                            egui::Grid::new("oauth_grid")
-                                .num_columns(2)
-                                .spacing([8.0, 6.0])
-                                .show(ui, |ui| {
-                                    ui.label("Client ID:");
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.cfg.client_id)
-                                            .desired_width(370.0)
-                                            .hint_text("xxxx.apps.googleusercontent.com"),
-                                    );
-                                    ui.end_row();
-
-                                    ui.label("Client Secret:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut self.cfg.client_secret)
-                                                .password(!self.show_secret)
-                                                .desired_width(305.0)
-                                                .hint_text("GOCSPX-..."),
-                                        );
-                                        if ui
-                                            .button(if self.show_secret { "Hide" } else { "Show" })
-                                            .clicked()
-                                        {
-                                            self.show_secret = !self.show_secret;
-                                        }
-                                    });
-                                    ui.end_row();
-                                });
-
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                let login_btn = ui.add_enabled(
-                                    !self.oauth_in_progress,
-                                    egui::Button::new(if self.oauth_in_progress {
-                                        "Waiting for browser..."
-                                    } else if self.has_local_tokens {
-                                        "Re-authenticate with Google"
-                                    } else {
-                                        "Sign in with Google (Browser)"
-                                    }),
-                                );
-                                if login_btn.clicked() {
-                                    self.start_oauth_flow(ctx.clone());
-                                }
-
-                                if self.has_local_tokens && ui.button("Disconnect").clicked() {
-                                    self.disconnect_account();
-                                }
-                            });
-                        });
-
-                        ui.add_space(8.0);
-
-                        // === PREFERENCES SECTION ===
-                        adwaita_card_frame(&self.palette).show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.strong("Preferences");
-                            ui.add_space(4.0);
-
-                            ui.horizontal(|ui| {
-                                ui.label("Check for new emails every:");
-                                ui.add(
-                                    egui::DragValue::new(&mut self.cfg.poll_interval_secs)
-                                        .range(10..=3600)
-                                        .suffix(" s"),
-                                );
-                            });
-
-                            ui.checkbox(
-                                &mut self.cfg.primary_inbox_only,
-                                "Only monitor Primary inbox (ignore Promotions, Social & Updates)",
-                            );
-                            ui.checkbox(
-                                &mut self.cfg.notifications_enabled,
-                                "Show desktop notifications when new emails arrive",
-                            );
-                            ui.checkbox(
-                                &mut self.cfg.play_sound,
-                                "Play default system notification sound",
-                            );
-                            ui.checkbox(
-                                &mut self.cfg.show_snippet,
-                                "Include message preview snippet in notifications",
-                            );
-                            ui.checkbox(
-                                &mut self.cfg.open_gmail_on_dock_click,
-                                "Open Gmail directly in browser when clicking the Dock icon",
-                            );
-                            if self.cfg.open_gmail_on_dock_click {
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Tip: use Tray > Settings or right-click the Dock icon > Settings to reopen this window.",
-                                    )
-                                    .color(self.palette.muted)
-                                    .small(),
-                                );
-                            }
-
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                if ui.button("Test notification & sound").clicked() {
-                                    self.send_ipc(DaemonCommand::TestNotification {
-                                        play_sound: self.cfg.play_sound,
-                                    });
-                                }
-                                ui.add_space(6.0);
-                                if ui
-                                    .link(if self.show_advanced {
-                                        "[-] Hide advanced options"
-                                    } else {
-                                        "[+] Advanced options (Desktop ID)"
-                                    })
-                                    .clicked()
-                                {
-                                    self.show_advanced = !self.show_advanced;
-                                }
-                            });
-
-                            if self.show_advanced {
-                                ui.add_space(4.0);
-                                ui.horizontal(|ui| {
-                                    ui.label("Desktop ID:");
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.cfg.desktop_id)
-                                            .desired_width(260.0),
-                                    );
-                                });
-                            }
-                        });
-
-                        ui.add_space(8.0);
-
-                        // === DESKTOP & DOCK INTEGRATION SECTION ===
-                        adwaita_card_frame(&self.palette).show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.strong("Desktop & Dock Integration");
-                            ui.add_space(4.0);
-
-                            ui.horizontal(|ui| {
-                                let (dot_color, text) = if let Some(ext) =
-                                    &self.desktop_status.managed_by_external
-                                {
-                                    (
-                                        egui::Color32::from_rgb(38, 162, 105),
-                                        format!("Managed externally ({ext})"),
-                                    )
-                                } else if self.desktop_status.self_installed {
-                                    (
-                                        egui::Color32::from_rgb(38, 162, 105),
-                                        "Integrated with Dock & App Menu".to_string(),
-                                    )
-                                } else {
-                                    (
-                                        self.palette.muted,
-                                        "Not integrated (use Gear Lever or install below)"
-                                            .to_string(),
-                                    )
-                                };
-                                status_dot_label(ui, dot_color, &text);
-                                if self.desktop_status.running_as_flatpak {
-                                    ui.separator();
-                                    ui.label(
-                                        egui::RichText::new("Flatpak")
-                                            .color(self.palette.muted)
-                                            .small(),
-                                    );
-                                } else if self.desktop_status.running_as_appimage {
-                                    ui.separator();
-                                    ui.label(
-                                        egui::RichText::new("AppImage")
-                                            .color(self.palette.muted)
-                                            .small(),
-                                    );
-                                }
-                            });
-
-                            ui.add_space(4.0);
-
-                            if !self.desktop_status.running_as_flatpak {
-                                let mut autostart = self.desktop_status.autostart_enabled;
-                                if ui
-                                    .checkbox(&mut autostart, "Start automatically on login")
-                                    .changed()
-                                {
-                                    match integration::set_autostart(autostart) {
-                                        Ok(()) => {
-                                            self.desktop_status = integration::inspect_integration();
-                                            let msg = if autostart {
-                                                "Autostart on login enabled."
-                                            } else {
-                                                "Autostart on login disabled."
-                                            };
-                                            self.status_banner = Some((true, msg.into()));
-                                        }
-                                        Err(err) => {
-                                            self.status_banner = Some((false, err));
-                                        }
-                                    }
-                                }
-                            }
-
-                            if self.desktop_status.managed_by_external.is_none() {
-                                ui.checkbox(
-                                    &mut self.cfg.auto_integrate_desktop,
-                                    "Automatically keep Dock .desktop entry synced on startup",
-                                );
-
-                                ui.add_space(4.0);
-                                ui.horizontal(|ui| {
-                                    if ui.button("Install / update Dock entry").clicked() {
-                                        self.cfg.auto_integrate_desktop = true;
-                                        let _ = save_config(&self.cfg);
-                                        match integration::install_desktop_integration() {
-                                            Ok(st) => {
-                                                self.desktop_status = st;
-                                                self.status_banner = Some((
-                                                    true,
-                                                    "Dock entry and icon installed! You can now pin Gmail Notifier to your Dock.".into(),
-                                                ));
-                                            }
-                                            Err(err) => {
-                                                self.status_banner = Some((false, err));
-                                            }
-                                        }
-                                    }
-
-                                    if self.desktop_status.self_installed
-                                        && ui.button("Remove integration").clicked()
-                                    {
-                                        self.cfg.auto_integrate_desktop = false;
-                                        let _ = save_config(&self.cfg);
-                                        match integration::uninstall_desktop_integration() {
-                                            Ok(()) => {
-                                                self.desktop_status =
-                                                    integration::inspect_integration();
-                                                self.status_banner = Some((
-                                                    true,
-                                                    "Desktop entry, icon, and autostart removed."
-                                                        .into(),
-                                                ));
-                                            }
-                                            Err(err) => {
-                                                self.status_banner = Some((false, err));
-                                            }
-                                        }
-                                    }
-                                });
-                            } else {
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Dock badge is automatically bound to your Gear Lever / external desktop entry.",
-                                    )
-                                    .color(self.palette.muted)
-                                    .small(),
-                                );
-                            }
-                        });
+                // Footer controls + inline status feedback
+                let footer_rect = egui::Rect::from_min_max(
+                    egui::pos2(full.left() + 18.0, footer_top + 10.0),
+                    egui::pos2(full.right() - 18.0, full.bottom() - 10.0),
+                );
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(footer_rect), |ui| {
+                    ui.horizontal_centered(|ui| {
+                        if primary_button(ui, "Save settings", &self.palette).clicked() {
+                            self.save_and_notify_daemon();
+                        }
 
                         if let Some((ok, msg)) = &self.status_banner {
                             ui.add_space(8.0);
                             let color = if *ok {
-                                egui::Color32::from_rgb(38, 162, 105)
+                                self.palette.success
                             } else {
-                                egui::Color32::from_rgb(224, 27, 36)
+                                self.palette.danger_fg
                             };
-                            ui.colored_label(color, msg);
+                            ui.label(egui::RichText::new(msg).size(12.0).color(color));
                         }
-                    });
-                });
 
-                // Pinned footer buttons + subtle note
-                let footer_rect = egui::Rect::from_min_max(
-                    egui::pos2(full.left() + 16.0, footer_top + 8.0),
-                    egui::pos2(full.right() - 16.0, full.bottom() - 8.0),
-                );
-                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(footer_rect), |ui| {
-                    ui.horizontal(|ui| {
-                        if ui.button("Save settings").clicked() {
-                            self.save_and_notify_daemon();
-                        }
                         ui.with_layout(
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
-                                if ui.button("Close Settings").clicked() {
+                                if ui.button("Close").clicked() {
                                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                                 }
                             },
                         );
                     });
-                    ui.label(
-                        egui::RichText::new(
-                            "Closing Settings keeps Gmail Notifier running in the Dock and System Tray.",
-                        )
-                        .color(self.palette.muted)
-                        .small(),
-                    );
                 });
             });
     }
@@ -1614,6 +1954,7 @@ pub fn run_app_window(bridge: UiBridge) -> eframe::Result<()> {
         "Gmail Notifier",
         options,
         Box::new(move |cc| {
+            configure_system_fonts(&cc.egui_ctx);
             apply_adwaita_style(&cc.egui_ctx, &palette);
             bridge.attach_egui_context(cc.egui_ctx.clone());
             Ok(Box::new(DockPreviewApp::new(bridge, palette)))
@@ -1643,12 +1984,13 @@ pub fn run_settings_dialog() -> eframe::Result<()> {
     });
 
     let palette = AdwaitaPalette::new(detect_system_dark_mode());
-    let options = base_native_options("Gmail Notifier - Settings", [560.0, 770.0], [460.0, 520.0]);
+    let options = base_native_options("Gmail Notifier - Settings", [580.0, 585.0], [480.0, 480.0]);
 
     eframe::run_native(
-        "Gmail Notifier — Settings",
+        "Gmail Notifier - Settings",
         options,
         Box::new(move |cc| {
+            configure_system_fonts(&cc.egui_ctx);
             apply_adwaita_style(&cc.egui_ctx, &palette);
             Ok(Box::new(SettingsDialogApp::new(live_status, palette)))
         }),
