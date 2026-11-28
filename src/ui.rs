@@ -1984,7 +1984,7 @@ pub fn run_settings_dialog() -> eframe::Result<()> {
     });
 
     let palette = AdwaitaPalette::new(detect_system_dark_mode());
-    let options = base_native_options("Gmail Notifier - Settings", [580.0, 585.0], [480.0, 480.0]);
+    let options = base_native_options("Gmail Notifier - Settings", [580.0, 650.0], [480.0, 520.0]);
 
     eframe::run_native(
         "Gmail Notifier - Settings",
