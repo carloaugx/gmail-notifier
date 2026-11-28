@@ -146,6 +146,7 @@ pub async fn run_daemon(
     loop {
         tokio::select! {
             _ = interval.tick() => {
+                reap_settings_dialog(&mut settings_dialog_child);
                 if cfg.has_oauth_client() && tokens.is_some() {
                     perform_check(
                         &gmail,
@@ -205,9 +206,14 @@ pub async fn run_daemon(
                             interval.tick().await;
                         }
 
+                        if !cfg.notifications_enabled {
+                            notifier.close_all().await;
+                        }
+
                         if tokens.is_none() {
                             known_ids.clear();
                             initial_sync_done = false;
+                            notifier.close_all().await;
                             sync_status_and_ui(
                                 &bridge,
                                 &dock,
@@ -258,10 +264,12 @@ pub async fn run_daemon(
         }
     }
 
-    // Cleanly reset dock badge, close any open settings dialog, shut down tray icon, and exit
+    // Cleanly reset dock badge, close notifications and any open settings dialog, shut down tray icon, and exit
     if let Some(child) = settings_dialog_child.as_mut() {
         let _ = child.kill();
+        let _ = child.wait();
     }
+    notifier.close_all().await;
     let dock_uris = integration::resolve_dock_desktop_uris(&cfg.desktop_uri());
     let _ = dock.clear_all(&dock_uris).await;
     if let Some(handle) = tray_handle {
@@ -301,18 +309,24 @@ async fn perform_check(
         .await
     {
         Ok((snapshot, new_messages)) => {
-            if !new_messages.is_empty() && cfg.notifications_enabled {
-                notifier
-                    .notify_new_emails(&new_messages, cfg.show_snippet, cfg.play_sound)
-                    .await;
-            }
-
             // Update known message IDs to track current unread emails
             known_ids.clear();
             for id in snapshot.unread_ids {
                 known_ids.insert(id);
             }
             *initial_sync_done = true;
+
+            // Dismiss desktop notifications for emails that have been read so GNOME's
+            // Notification Center and Dash-to-Panel badge stay in sync with the live inbox.
+            notifier
+                .reconcile_unread(known_ids, snapshot.unread_count)
+                .await;
+
+            if !new_messages.is_empty() && cfg.notifications_enabled {
+                notifier
+                    .notify_new_emails(&new_messages, cfg.show_snippet, cfg.play_sound)
+                    .await;
+            }
 
             let timestamp = Local::now().format("%H:%M:%S").to_string();
             sync_status_and_ui(
@@ -395,12 +409,18 @@ async fn sync_status_and_ui(
     bridge.push_directive(WindowDirective::StatusUpdated { unread_count });
 }
 
-fn spawn_settings_dialog(slot: &mut Option<Child>) {
+fn reap_settings_dialog(slot: &mut Option<Child>) {
     if let Some(child) = slot.as_mut() {
-        match child.try_wait() {
-            Ok(None) => return, // Already open
-            _ => *slot = None,
+        if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+            *slot = None;
         }
+    }
+}
+
+fn spawn_settings_dialog(slot: &mut Option<Child>) {
+    reap_settings_dialog(slot);
+    if slot.is_some() {
+        return; // Already open
     }
 
     match std::env::current_exe() {

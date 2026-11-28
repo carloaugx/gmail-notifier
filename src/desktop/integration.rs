@@ -180,11 +180,11 @@ pub fn render_desktop_entry(exec_cmd: &str) -> String {
          Type=Application\n\
          Name=Gmail Notifier\n\
          Comment=Another Gmail Notifier for Linux\n\
-         X-AppImage-Version=0.1.1\n\
+         X-AppImage-Version=0.1.2\n\
          Exec={exec_cmd}\n\
          Icon=gmail-notifier\n\
          Terminal=false\n\
-         Categories=Network;Email;Utility;\n\
+         Categories=Network;Email;\n\
          StartupWMClass=gmail-notifier\n\
          Actions=Settings;CheckNow;Quit;\n\n\
          [Desktop Action Settings]\n\

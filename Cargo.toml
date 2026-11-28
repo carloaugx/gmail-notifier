@@ -1,6 +1,6 @@
 [package]
 name = "gmail-notifier"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "Another Gmail Notifier for Linux"
 license = "MIT"

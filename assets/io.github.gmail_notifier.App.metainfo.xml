@@ -27,6 +27,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.1.2" date="2026-11-28">
+      <description>
+        <p>Automatically close desktop notifications when emails are read to keep GNOME Notification Center and Dash-to-Panel Dock badge counts in sync, mark test notifications as transient, and reap closed Settings dialog child processes.</p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-11-28">
       <description>
         <p>Redesigned GNOME Adwaita tabbed Settings UI (General, Account, Desktop) with native system fonts, pill toggle switches, and zero scrolling.</p>

@@ -2,7 +2,7 @@
 Type=Application
 Name=Gmail Notifier
 Comment=Another Gmail Notifier for Linux
-X-AppImage-Version=0.1.1
+X-AppImage-Version=0.1.2
 Exec=gmail-notifier
 Icon=gmail-notifier
 Terminal=false
