@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.gmail_notifier.App</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Gmail Notifier</name>
+  <summary>Another Gmail Notifier for Linux</summary>
+  <developer id="io.github.gmail_notifier">
+    <name>Gmail Notifier Contributors</name>
+  </developer>
+  <url type="homepage">https://github.com/gmail-notifier/gmail-notifier</url>
+  <description>
+    <p>
+      A lightweight standalone Gmail monitor for Linux written in native Rust.
+      It shows your live unread count directly on your Dock icon, displays a
+      minimalist red-dot indicator in the System Tray, and sends clickable
+      native desktop notifications with system alert sound when new emails arrive.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.gmail_notifier.App.desktop</launchable>
+  <provides>
+    <binary>gmail-notifier</binary>
+  </provides>
+  <categories>
+    <category>Network</category>
+    <category>Email</category>
+  </categories>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.1.0" date="2026-11-28">
+      <description>
+        <p>Initial release with Gmail API OAuth2 + PKCE, Dock unread badge, System Tray indicator, native desktop notifications, and AppImage/Flatpak packaging.</p>
+      </description>
+    </release>
+  </releases>
+</component>

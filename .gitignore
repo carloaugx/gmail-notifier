@@ -1,0 +1,19 @@
+# Build & packaging outputs
+/target
+.flatpak-builder/
+*.AppImage
+*.flatpak
+**/*.rs.bk
+
+# Never commit OAuth credentials, tokens, or local configs
+client_secret*.json
+credentials*.json
+tokens.json
+config.json
+.env
+.env.*
+
+# Editor & OS junk
+.DS_Store
+*.swp
+*~

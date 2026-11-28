@@ -1,0 +1,23 @@
+[Desktop Entry]
+Type=Application
+Name=Gmail Notifier
+Comment=Another Gmail Notifier for Linux
+X-AppImage-Version=0.1.0
+Exec=gmail-notifier
+Icon=gmail-notifier
+Terminal=false
+Categories=Network;Email;
+StartupWMClass=gmail-notifier
+Actions=Settings;CheckNow;Quit;
+
+[Desktop Action Settings]
+Name=Settings
+Exec=gmail-notifier --settings
+
+[Desktop Action CheckNow]
+Name=Check Now
+Exec=gmail-notifier --check
+
+[Desktop Action Quit]
+Name=Quit
+Exec=gmail-notifier --quit

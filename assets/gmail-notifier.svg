@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Papirus-style subtle bottom shadow -->
+  <rect x="4" y="11" width="56" height="44" rx="4" ry="4" fill="#000000" opacity="0.2"/>
+  <!-- Flat envelope base -->
+  <rect x="4" y="10" width="56" height="44" rx="4" ry="4" fill="#ececec"/>
+  <!-- Subtle inner lower-fold tint -->
+  <path d="M10 54 L32 34 L54 54 Z" fill="#e0e0e0"/>
+  <!-- Flat Papirus red left & right bars -->
+  <path d="M8 10 C5.784 10 4 11.784 4 14 L4 50 C4 52.216 5.784 54 8 54 L12 54 L12 10 Z" fill="#d94436"/>
+  <path d="M56 10 C58.216 10 60 11.784 60 14 L60 50 C60 52.216 58.216 54 56 54 L52 54 L52 10 Z" fill="#d94436"/>
+  <!-- Subtle shadow under the V flap -->
+  <path d="M8 10 L32 31 L56 10 L56 17 L32 38 L8 17 Z" fill="#000000" opacity="0.12"/>
+  <!-- Clean flat Papirus red V flap -->
+  <path d="M8 10 C5.784 10 4 11.784 4 14 L4 16 L32 37 L60 16 L60 14 C60 11.784 58.216 10 56 10 L53 10 L32 26.5 L11 10 Z" fill="#ea5444"/>
+  <!-- Papirus-style subtle 1px top highlight -->
+  <path d="M8 10 C5.784 10 4 11.784 4 14 L4 15 C4 12.784 5.784 11 8 11 L56 11 C58.216 11 60 12.784 60 15 L60 14 C60 11.784 58.216 10 56 10 Z" fill="#ffffff" opacity="0.22"/>
+</svg>
