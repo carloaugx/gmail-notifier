@@ -8,7 +8,11 @@ Icon=gmail-notifier
 Terminal=false
 Categories=Network;Email;
 StartupWMClass=gmail-notifier
-Actions=Settings;CheckNow;Quit;
+Actions=new-window;Settings;CheckNow;Quit;
+
+[Desktop Action new-window]
+Name=Open Gmail
+Exec=gmail-notifier --open-gmail
 
 [Desktop Action Settings]
 Name=Settings

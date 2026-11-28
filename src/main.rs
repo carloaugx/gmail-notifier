@@ -67,6 +67,16 @@ fn main() {
         .build()
         .expect("Failed to start Tokio runtime");
 
+    if args.iter().any(|a| a == "--open-gmail") {
+        if check_rt.block_on(call_daemon_bool("OpenGmail")).is_err() {
+            if let Err(err) = open::that(gmail_notifier::gmail::GMAIL_WEB_URL) {
+                eprintln!("Failed to open Gmail in browser: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
     if args.iter().any(|a| a == "--check") {
         match check_rt.block_on(call_daemon_bool("CheckNow")) {
             Ok(_) => println!("Immediate check requested."),
@@ -141,6 +151,7 @@ fn print_help() {
         "Gmail Notifier for Linux\n\n\
          Usage:\n  \
            gmail-notifier                     Start app (minimized in Dock if already signed in)\n  \
+           gmail-notifier --open-gmail        Open Gmail in the default browser\n  \
            gmail-notifier --settings          Start or focus the Settings window\n  \
            gmail-notifier --check             Trigger an immediate email check\n  \
            gmail-notifier --quit              Stop Gmail Notifier\n  \

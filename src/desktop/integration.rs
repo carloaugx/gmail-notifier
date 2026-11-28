@@ -186,7 +186,10 @@ pub fn render_desktop_entry(exec_cmd: &str) -> String {
          Terminal=false\n\
          Categories=Network;Email;\n\
          StartupWMClass=gmail-notifier\n\
-         Actions=Settings;CheckNow;Quit;\n\n\
+         Actions=new-window;Settings;CheckNow;Quit;\n\n\
+         [Desktop Action new-window]\n\
+         Name=Open Gmail\n\
+         Exec={exec_cmd} --open-gmail\n\n\
          [Desktop Action Settings]\n\
          Name=Settings\n\
          Exec={exec_cmd} --settings\n\n\
@@ -364,6 +367,7 @@ mod tests {
         let entry = render_desktop_entry("/opt/Gmail_Notifier.AppImage");
         assert!(entry.contains("Exec=/opt/Gmail_Notifier.AppImage\n"));
         assert!(entry.contains("StartupWMClass=gmail-notifier\n"));
+        assert!(entry.contains("[Desktop Action new-window]\nName=Open Gmail\nExec=/opt/Gmail_Notifier.AppImage --open-gmail\n"));
         assert!(entry.contains("Exec=/opt/Gmail_Notifier.AppImage --settings\n"));
     }
 
