@@ -1536,8 +1536,8 @@ impl SettingsDialogApp {
                 painter.rect_filled(track_rect, 7.0, p.tab_track);
 
                 let modes = [
-                    (AuthMode::OAuth2, "OAuth2"),
                     (AuthMode::AppPassword, "App Password"),
+                    (AuthMode::OAuth2, "OAuth2"),
                 ];
                 let seg_w = (track_w - 6.0) / 2.0;
                 for (i, (mode, label)) in modes.iter().enumerate() {
@@ -1796,7 +1796,7 @@ impl SettingsDialogApp {
                 preference_row(
                     ui,
                     "App password saved securely",
-                    "Stored in your system keyring — cannot be viewed, only replaced",
+                    "Stored in your system keyring",
                     &p,
                     |ui| {
                         if ui.button("Change password").clicked() {
