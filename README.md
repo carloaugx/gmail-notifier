@@ -1,6 +1,9 @@
 # Gmail Notifier
 
 **Another Gmail Notifier for Linux** — a lightweight standalone application written in **native Rust** with zero C `-dev` build dependencies.
+This project was generated using the **[Antigravity](https://antigravity.google/)** AI development tool.
+
+
 
 <p align="center">
   <img src="assets/screenshots/dock.png" alt="Gmail Notifier icon running on Linux Dock" height="320" />
@@ -89,6 +92,7 @@ On first launch (when not yet signed in), the **Settings** dialog opens automati
 ```
 
 Produces `target/Gmail_Notifier-x86_64.AppImage`.
+
 1. Open the `.AppImage` with **Gear Lever** (drag & drop or *Right-click → Open With → Gear Lever*) and click **Move to the app menu**.
 2. Pin **Gmail Notifier** to your Dock — the app automatically matches Gear Lever's `.desktop` entry so the pinned icon, running indicator, and unread badge stay unified without duplicates.
 
@@ -102,6 +106,7 @@ flatpak install --user target/Gmail_Notifier-x86_64.flatpak
 A standard `flatpak-builder` manifest is also included at `packaging/io.github.gmail_notifier.App.yml`.
 
 > **Note for stock GNOME (Debian/Fedora):**
+>
 > - To display **Dock unread badges**, enable **Dash to Panel** or **Dash to Dock** (or Ubuntu Dock).
 > - To display the **System Tray icon**, enable **AppIndicator and KStatusNotifierItem Support**.
 
