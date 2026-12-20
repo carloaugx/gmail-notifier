@@ -59,6 +59,7 @@ flatpak build-finish "$BUILD_DIR" \
   --talk-name=org.freedesktop.Notifications \
   --talk-name=com.canonical.Unity \
   --talk-name=org.freedesktop.portal.Desktop \
+  --talk-name=org.freedesktop.secrets \
   --own-name="${APP_ID}"
 
 echo "Exporting OSTree repository and building single-file bundle..."

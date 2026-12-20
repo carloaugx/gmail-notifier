@@ -1,4 +1,5 @@
 pub mod api;
+pub mod imap;
 pub mod oauth;
 
 use serde::{Deserialize, Serialize};
@@ -39,10 +40,14 @@ pub enum GmailError {
     MissingOAuthClient,
     #[error("Missing refresh token: please sign in with Google again")]
     MissingRefreshToken,
+    #[error("App password is not configured in system keyring")]
+    MissingAppPassword,
     #[error("Network/HTTP error: {0}")]
     Http(#[from] reqwest::Error),
     #[error("OAuth2 error: {0}")]
     OAuth(String),
+    #[error("IMAP error: {0}")]
+    Imap(String),
     #[error("Gmail API error ({status}): {body}")]
     Api { status: u16, body: String },
     #[error("Configuration error: {0}")]

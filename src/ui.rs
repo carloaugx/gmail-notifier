@@ -1,8 +1,10 @@
 use crate::config::{
     delete_tokens, load_config, load_tokens, parse_google_credentials_json, save_config, AppConfig,
+    AuthMode,
 };
 use crate::desktop::icon::render_envelope_rgba;
 use crate::desktop::integration::{self, DesktopIntegrationStatus};
+use crate::gmail::imap;
 use crate::gmail::oauth::run_oauth_login;
 use crate::gmail::GMAIL_WEB_URL;
 use crate::ipc::{
@@ -10,6 +12,7 @@ use crate::ipc::{
     DaemonStatus,
 };
 use crate::monitor::{UiBridge, WindowDirective};
+use crate::secrets;
 use eframe::egui;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -969,7 +972,9 @@ impl eframe::App for DockPreviewApp {
             }
             DockWindowState::Minimized => {
                 if is_focused {
-                    if self.cfg.open_gmail_on_dock_click && self.has_local_tokens {
+                    if self.cfg.open_gmail_on_dock_click
+                        && (self.has_local_tokens || self.bridge.status_snapshot().authenticated)
+                    {
                         let cooldown_ok = self
                             .last_auto_open
                             .map(|t| t.elapsed() >= Duration::from_millis(1500))
@@ -1013,6 +1018,8 @@ enum SettingsTab {
 enum UiAsyncEvent {
     OAuthSuccess(String),
     OAuthError(String),
+    ImapSaveSuccess(String),
+    ImapSaveError(String),
 }
 
 struct SettingsDialogApp {
@@ -1025,6 +1032,10 @@ struct SettingsDialogApp {
     json_import_input: String,
     show_json_import: bool,
     oauth_in_progress: bool,
+    has_imap_password: bool,
+    editing_imap_password: bool,
+    imap_password_input: String,
+    imap_in_progress: bool,
     status_banner: Option<(bool, String)>,
     events: Arc<Mutex<Vec<UiAsyncEvent>>>,
     has_local_tokens: bool,
@@ -1033,13 +1044,34 @@ struct SettingsDialogApp {
     waiting_check_prev_seq: Option<u64>,
 }
 
+fn check_imap_password_exists(email: &str) -> bool {
+    if email.trim().is_empty() {
+        return false;
+    }
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    rt.block_on(secrets::has_imap_password(email))
+}
+
 impl SettingsDialogApp {
     fn new(live_status: Arc<Mutex<DaemonStatus>>, palette: AdwaitaPalette) -> Self {
         let cfg = load_config().unwrap_or_default();
         let tokens = load_tokens().unwrap_or(None);
         let has_local_tokens = tokens.is_some();
         let local_email = tokens.and_then(|t| t.account_email);
-        let needs_setup = !cfg.has_oauth_client() || !has_local_tokens;
+        let has_imap_password = if cfg.has_imap_email() {
+            check_imap_password_exists(&cfg.imap_email)
+        } else {
+            false
+        };
+        let needs_setup = match cfg.auth_mode {
+            AuthMode::OAuth2 => !cfg.has_oauth_client() || !has_local_tokens,
+            AuthMode::AppPassword => !cfg.has_imap_email() || !has_imap_password,
+        };
 
         Self {
             live_status,
@@ -1050,6 +1082,10 @@ impl SettingsDialogApp {
                 SettingsTab::General
             },
             edit_oauth_creds: !cfg.has_oauth_client(),
+            has_imap_password,
+            editing_imap_password: !has_imap_password,
+            imap_password_input: String::new(),
+            imap_in_progress: false,
             cfg,
             show_secret: false,
             json_import_input: String::new(),
@@ -1123,6 +1159,18 @@ impl SettingsDialogApp {
                     self.oauth_in_progress = false;
                     self.status_banner = Some((false, format!("Sign-in error: {err}")));
                 }
+                UiAsyncEvent::ImapSaveSuccess(email) => {
+                    self.imap_in_progress = false;
+                    self.has_imap_password = true;
+                    self.editing_imap_password = false;
+                    self.imap_password_input.clear();
+                    self.status_banner =
+                        Some((true, format!("Connected via App Password ({email}).")));
+                }
+                UiAsyncEvent::ImapSaveError(err) => {
+                    self.imap_in_progress = false;
+                    self.status_banner = Some((false, err));
+                }
             }
         }
     }
@@ -1195,6 +1243,69 @@ impl SettingsDialogApp {
         self.local_email = None;
         self.send_ipc(DaemonCommand::ReloadConfig);
         self.status_banner = Some((true, "Account disconnected.".into()));
+    }
+
+    fn start_imap_verify_and_save(&mut self, ctx: egui::Context) {
+        let email = self.cfg.imap_email.trim().to_string();
+        if email.is_empty() || !email.contains('@') {
+            self.status_banner = Some((false, "Please enter a valid Gmail address.".into()));
+            return;
+        }
+        let raw_password = std::mem::take(&mut self.imap_password_input);
+        let password = secrets::normalize_app_password(&raw_password);
+        if password.is_empty() {
+            self.status_banner = Some((false, "Please enter your Gmail App Password.".into()));
+            return;
+        }
+
+        self.cfg.auth_mode = AuthMode::AppPassword;
+        self.cfg.imap_email = email.clone();
+        self.imap_in_progress = true;
+        self.status_banner = Some((true, "Verifying IMAP login with Gmail...".into()));
+
+        let cfg = self.cfg.clone();
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            let res = rt.block_on(async {
+                imap::verify_login(&email, &password)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                secrets::store_imap_password(&email, &password)
+                    .await
+                    .map_err(|e| format!("Failed to save password in system keyring: {e}"))?;
+                save_config(&cfg).map_err(|e| format!("Failed to save config: {e}"))?;
+                let _ = call_daemon_bool("ReloadConfig").await;
+                Ok::<(), String>(())
+            });
+            if let Ok(mut guard) = events.lock() {
+                match res {
+                    Ok(()) => guard.push(UiAsyncEvent::ImapSaveSuccess(email)),
+                    Err(err) => guard.push(UiAsyncEvent::ImapSaveError(err)),
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    fn disconnect_imap_account(&mut self) {
+        let email = self.cfg.imap_email.trim().to_string();
+        if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            let _ = rt.block_on(secrets::delete_imap_password(&email));
+        }
+        self.imap_password_input.clear();
+        self.has_imap_password = false;
+        self.editing_imap_password = true;
+        self.send_ipc(DaemonCommand::ReloadConfig);
+        self.status_banner = Some((true, "App password removed from system keyring.".into()));
     }
 
     fn draw_header_tabs(&mut self, ui: &mut egui::Ui, header_rect: egui::Rect) {
@@ -1413,8 +1524,64 @@ impl SettingsDialogApp {
     fn render_account_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, st: &DaemonStatus) {
         let p = self.palette;
 
-        ui.label(bold_text("GOOGLE ACCOUNT", 11.5, p.section_label));
+        ui.horizontal(|ui| {
+            ui.label(bold_text("GOOGLE ACCOUNT", 11.5, p.section_label));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Segmented auth mode selector: OAuth2 | App Password
+                let track_w = 216.0;
+                let track_h = 26.0;
+                let (track_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(track_w, track_h), egui::Sense::hover());
+                let painter = ui.painter().clone();
+                painter.rect_filled(track_rect, 7.0, p.tab_track);
+
+                let modes = [
+                    (AuthMode::OAuth2, "OAuth2"),
+                    (AuthMode::AppPassword, "App Password"),
+                ];
+                let seg_w = (track_w - 6.0) / 2.0;
+                for (i, (mode, label)) in modes.iter().enumerate() {
+                    let seg = egui::Rect::from_min_size(
+                        egui::pos2(
+                            track_rect.left() + 3.0 + i as f32 * seg_w,
+                            track_rect.top() + 3.0,
+                        ),
+                        egui::vec2(seg_w, track_h - 6.0),
+                    );
+                    let resp = ui.interact(
+                        seg,
+                        ui.id().with(("auth_mode_seg", i)),
+                        egui::Sense::click(),
+                    );
+                    let active = self.cfg.auth_mode == *mode;
+                    if active {
+                        painter.rect_filled(seg, 5.0, p.tab_active);
+                    } else if resp.hovered() {
+                        painter.rect_filled(seg, 5.0, p.tab_active.gamma_multiply(0.45));
+                    }
+                    let (font, color) = if active {
+                        (bold_font(11.5), p.text)
+                    } else {
+                        (egui::FontId::proportional(11.5), p.muted)
+                    };
+                    painter.text(seg.center(), egui::Align2::CENTER_CENTER, *label, font, color);
+                    if resp.clicked() && self.cfg.auth_mode != *mode {
+                        self.cfg.auth_mode = *mode;
+                        if *mode == AuthMode::AppPassword && self.cfg.has_imap_email() {
+                            self.has_imap_password =
+                                check_imap_password_exists(&self.cfg.imap_email);
+                            self.editing_imap_password = !self.has_imap_password;
+                        }
+                    }
+                }
+            });
+        });
         ui.add_space(6.0);
+
+        if self.cfg.auth_mode == AuthMode::AppPassword {
+            self.render_app_password_section(ui, ctx);
+            return;
+        }
 
         adwaita_card_frame(&p, 14).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -1584,6 +1751,131 @@ impl SettingsDialogApp {
                         });
                         ui.end_row();
                     });
+            }
+        });
+    }
+
+    fn render_app_password_section(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let p = self.palette;
+
+        adwaita_card_frame(&p, 14).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 8.0;
+
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    let heading = if self.cfg.has_imap_email() {
+                        self.cfg.imap_email.trim()
+                    } else {
+                        "Not connected"
+                    };
+                    ui.label(bold_text(heading, 14.0, p.text));
+                    ui.label(
+                        egui::RichText::new(if self.has_imap_password {
+                            "Connected via read-only IMAP over TLS (imap.gmail.com:993)"
+                        } else {
+                            "Sign in with a 16-character Google App Password (no OAuth setup needed)"
+                        })
+                        .size(11.5)
+                        .color(p.muted),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (dot, txt) = if self.has_imap_password {
+                        (p.success, "Connected")
+                    } else {
+                        (p.muted, "Disconnected")
+                    };
+                    status_dot_label(ui, dot, txt);
+                });
+            });
+
+            row_divider(ui, &p);
+
+            if self.has_imap_password && !self.editing_imap_password {
+                preference_row(
+                    ui,
+                    "App password saved securely",
+                    "Stored in your system keyring — cannot be viewed, only replaced",
+                    &p,
+                    |ui| {
+                        if ui.button("Change password").clicked() {
+                            self.imap_password_input.clear();
+                            self.editing_imap_password = true;
+                        }
+                        if destructive_button(ui, "Disconnect", &p).clicked() {
+                            self.disconnect_imap_account();
+                        }
+                    },
+                );
+            } else {
+                egui::Grid::new("imap_grid")
+                    .num_columns(2)
+                    .spacing([12.0, 10.0])
+                    .show(ui, |ui| {
+                        ui.label(bold_text("Gmail address", 12.0, p.text));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.cfg.imap_email)
+                                .desired_width(365.0)
+                                .hint_text("you@gmail.com"),
+                        );
+                        ui.end_row();
+
+                        ui.label(bold_text("App password", 12.0, p.text));
+                        // Strictly write-only masked input (no reveal/show toggle)
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.imap_password_input)
+                                .password(true)
+                                .desired_width(365.0)
+                                .hint_text("xxxx xxxx xxxx xxxx"),
+                        );
+                        ui.end_row();
+                    });
+
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let btn_label = if self.imap_in_progress {
+                        "Verifying..."
+                    } else {
+                        "Test & Save"
+                    };
+                    if ui
+                        .add_enabled(
+                            !self.imap_in_progress,
+                            egui::Button::new(bold_text(btn_label, 12.5, egui::Color32::WHITE))
+                                .fill(p.accent)
+                                .stroke(egui::Stroke::NONE)
+                                .corner_radius(egui::CornerRadius::same(7)),
+                        )
+                        .clicked()
+                    {
+                        self.start_imap_verify_and_save(ctx.clone());
+                    }
+
+                    if self.has_imap_password && ui.button("Cancel").clicked() {
+                        self.imap_password_input.clear();
+                        self.editing_imap_password = false;
+                    }
+                });
+            }
+        });
+
+        ui.add_space(14.0);
+        ui.label(bold_text("SECURITY & SETUP", 11.5, p.section_label));
+        ui.add_space(6.0);
+
+        adwaita_card_frame(&p, 14).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                egui::RichText::new(
+                    "Your App Password is stored encrypted in your desktop keyring (org.freedesktop.secrets / GNOME Keyring) and is never written to config.json, logged, or displayed again. Requires 2-Step Verification enabled on your Google account.",
+                )
+                .size(11.5)
+                .color(p.muted),
+            );
+            ui.add_space(6.0);
+            if ui.link("Create a Google App Password ->").clicked() {
+                let _ = open::that("https://myaccount.google.com/apppasswords");
             }
         });
     }

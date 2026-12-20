@@ -225,7 +225,7 @@ pub fn render_desktop_entry(exec_cmd: &str) -> String {
          Type=Application\n\
          Name=Gmail Notifier\n\
          Comment=Another Gmail Notifier for Linux\n\
-         X-AppImage-Version=0.1.3\n\
+         X-AppImage-Version=0.2.0\n\
          Exec={exec_cmd}\n\
          Icon=gmail-notifier\n\
          Terminal=false\n\

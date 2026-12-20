@@ -18,8 +18,20 @@ pub enum ConfigError {
     InvalidCredentialsJson(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthMode {
+    #[default]
+    OAuth2,
+    AppPassword,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
+    #[serde(default)]
+    pub auth_mode: AuthMode,
+    #[serde(default)]
+    pub imap_email: String,
     #[serde(default)]
     pub client_id: String,
     #[serde(default)]
@@ -57,6 +69,8 @@ fn default_desktop_id() -> String {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            auth_mode: AuthMode::OAuth2,
+            imap_email: String::new(),
             client_id: String::new(),
             client_secret: String::new(),
             poll_interval_secs: default_poll_interval(),
@@ -74,6 +88,11 @@ impl Default for AppConfig {
 impl AppConfig {
     pub fn has_oauth_client(&self) -> bool {
         !self.client_id.trim().is_empty()
+    }
+
+    pub fn has_imap_email(&self) -> bool {
+        let e = self.imap_email.trim();
+        !e.is_empty() && e.contains('@')
     }
 
     pub fn sanitized_poll_interval(&self) -> u64 {

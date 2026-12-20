@@ -1,13 +1,15 @@
-use crate::config::{load_config, load_tokens, AppConfig, OAuthTokens};
+use crate::config::{load_config, load_tokens, AppConfig, AuthMode, OAuthTokens};
 use crate::desktop::dock::DockBadge;
 use crate::desktop::integration;
 use crate::desktop::notify::DesktopNotifier;
 use crate::desktop::tray::{spawn_tray, GmailTray};
 use crate::gmail::api::GmailClient;
-use crate::gmail::GMAIL_WEB_URL;
+use crate::gmail::imap;
+use crate::gmail::{GmailError, GMAIL_WEB_URL};
 use crate::ipc::{
     AppIpcService, DaemonCommand, DaemonStatus, DBUS_OBJECT_PATH, DBUS_SERVICE_NAME,
 };
+use crate::secrets;
 use chrono::Local;
 use eframe::egui;
 use ksni::Handle;
@@ -118,19 +120,22 @@ pub async fn run_daemon(
     let mut initial_sync_done = false;
     let mut settings_dialog_child: Option<Child> = None;
 
+    let mut has_credentials = has_active_credentials(&cfg, tokens.as_ref()).await;
+
     sync_status_and_ui(
         &bridge,
         &dock,
         &tray_handle,
         &cfg,
         tokens.as_ref(),
+        has_credentials,
         0,
         None,
         None,
     )
     .await;
 
-    if cfg.has_oauth_client() && tokens.is_some() {
+    if has_credentials {
         // Trigger an immediate check on startup
         let _ = bridge.cmd_tx.send(DaemonCommand::CheckNow);
     } else {
@@ -147,7 +152,7 @@ pub async fn run_daemon(
         tokio::select! {
             _ = interval.tick() => {
                 reap_settings_dialog(&mut settings_dialog_child);
-                if cfg.has_oauth_client() && tokens.is_some() {
+                if has_credentials {
                     perform_check(
                         &gmail,
                         &cfg,
@@ -164,7 +169,8 @@ pub async fn run_daemon(
             Some(cmd) = cmd_rx.recv() => {
                 match cmd {
                     DaemonCommand::CheckNow => {
-                        if cfg.has_oauth_client() && tokens.is_some() {
+                        has_credentials = has_active_credentials(&cfg, tokens.as_ref()).await;
+                        if has_credentials {
                             perform_check(
                                 &gmail,
                                 &cfg,
@@ -183,6 +189,7 @@ pub async fn run_daemon(
                                 &tray_handle,
                                 &cfg,
                                 tokens.as_ref(),
+                                false,
                                 0,
                                 None,
                                 Some("Google account is not configured yet".into()),
@@ -192,12 +199,21 @@ pub async fn run_daemon(
                     DaemonCommand::ReloadConfig => {
                         let prev_interval = cfg.sanitized_poll_interval();
                         let prev_desktop = cfg.desktop_uri();
+                        let prev_auth_mode = cfg.auth_mode;
+                        let prev_imap_email = cfg.imap_email.clone();
                         cfg = load_config().unwrap_or_default();
                         tokens = load_tokens().unwrap_or(None);
+                        has_credentials = has_active_credentials(&cfg, tokens.as_ref()).await;
                         bridge.push_directive(WindowDirective::ConfigReloaded);
 
                         if prev_desktop != cfg.desktop_uri() {
                             let _ = dock.clear(&prev_desktop).await;
+                        }
+
+                        if prev_auth_mode != cfg.auth_mode || prev_imap_email != cfg.imap_email {
+                            known_ids.clear();
+                            initial_sync_done = false;
+                            notifier.close_all().await;
                         }
 
                         if prev_interval != cfg.sanitized_poll_interval() {
@@ -210,7 +226,7 @@ pub async fn run_daemon(
                             notifier.close_all().await;
                         }
 
-                        if tokens.is_none() {
+                        if !has_credentials {
                             known_ids.clear();
                             initial_sync_done = false;
                             notifier.close_all().await;
@@ -219,12 +235,13 @@ pub async fn run_daemon(
                                 &dock,
                                 &tray_handle,
                                 &cfg,
-                                None,
+                                tokens.as_ref(),
+                                false,
                                 0,
                                 None,
                                 None,
                             ).await;
-                        } else if cfg.has_oauth_client() {
+                        } else {
                             perform_check(
                                 &gmail,
                                 &cfg,
@@ -282,6 +299,15 @@ pub async fn run_daemon(
     std::process::exit(0);
 }
 
+async fn has_active_credentials(cfg: &AppConfig, tokens: Option<&OAuthTokens>) -> bool {
+    match cfg.auth_mode {
+        AuthMode::OAuth2 => cfg.has_oauth_client() && tokens.is_some(),
+        AuthMode::AppPassword => {
+            cfg.has_imap_email() && secrets::has_imap_password(&cfg.imap_email).await
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn perform_check(
     gmail: &GmailClient,
@@ -294,20 +320,38 @@ async fn perform_check(
     notifier: &DesktopNotifier,
     tray_handle: &Option<Handle<GmailTray>>,
 ) {
-    let Some(tok) = tokens.as_mut() else {
-        return;
-    };
-
     {
         let mut guard = bridge.status.write().await;
         guard.is_checking = true;
     }
 
     let fetch_new_details = *initial_sync_done && cfg.notifications_enabled;
-    match gmail
-        .poll_unread(cfg, tok, known_ids, fetch_new_details)
-        .await
-    {
+    let poll_result = match cfg.auth_mode {
+        AuthMode::OAuth2 => {
+            let Some(tok) = tokens.as_mut() else {
+                return;
+            };
+            gmail
+                .poll_unread(cfg, tok, known_ids, fetch_new_details)
+                .await
+        }
+        AuthMode::AppPassword => match secrets::load_imap_password(&cfg.imap_email).await {
+            Ok(Some(password)) => {
+                imap::poll_unread(
+                    cfg,
+                    &cfg.imap_email,
+                    &password,
+                    known_ids,
+                    fetch_new_details,
+                )
+                .await
+            }
+            Ok(None) => Err(GmailError::MissingAppPassword),
+            Err(err) => Err(GmailError::Imap(err.to_string())),
+        },
+    };
+
+    match poll_result {
         Ok((snapshot, new_messages)) => {
             // Update known message IDs to track current unread emails
             known_ids.clear();
@@ -334,7 +378,8 @@ async fn perform_check(
                 dock,
                 tray_handle,
                 cfg,
-                Some(tok),
+                tokens.as_ref(),
+                true,
                 snapshot.unread_count,
                 Some(timestamp),
                 None,
@@ -350,7 +395,8 @@ async fn perform_check(
                 dock,
                 tray_handle,
                 cfg,
-                Some(tok),
+                tokens.as_ref(),
+                true,
                 current_count,
                 Some(timestamp),
                 Some(err.to_string()),
@@ -367,16 +413,29 @@ async fn sync_status_and_ui(
     tray_handle: &Option<Handle<GmailTray>>,
     cfg: &AppConfig,
     tokens: Option<&OAuthTokens>,
+    authenticated: bool,
     unread_count: u32,
     last_check: Option<String>,
     last_error: Option<String>,
 ) {
-    let authenticated = tokens.is_some();
-    let account_email = tokens.and_then(|t| t.account_email.clone());
+    let (configured, account_email) = match cfg.auth_mode {
+        AuthMode::OAuth2 => (
+            cfg.has_oauth_client(),
+            tokens.and_then(|t| t.account_email.clone()),
+        ),
+        AuthMode::AppPassword => (
+            cfg.has_imap_email(),
+            if cfg.has_imap_email() {
+                Some(cfg.imap_email.trim().to_string())
+            } else {
+                None
+            },
+        ),
+    };
 
     {
         let mut guard = bridge.status.write().await;
-        guard.configured = cfg.has_oauth_client();
+        guard.configured = configured;
         guard.authenticated = authenticated;
         guard.is_checking = false;
         if last_check.is_some() {
