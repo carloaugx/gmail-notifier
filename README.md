@@ -1,15 +1,24 @@
-# Gmail Notifier
+<p align="center">
+  <img src="assets/gmail-notifier.svg" alt="Gmail Notifier icon" width="96" height="96" />
+</p>
 
-**Another Gmail Notifier for Linux** — a lightweight standalone application written in **native Rust** with zero C `-dev` build dependencies.
-This project was generated using the **[Antigravity](https://antigravity.google/)** AI development tool.
+<h1 align="center">Gmail Notifier</h1>
 
-
+**Gmail Notifier** — **Another Gmail Notifier for Linux**, a lightweight standalone desktop notifier written from scratch in **native Rust** (zero C `-dev` build dependencies) and packaged as a standalone **AppImage** and **Flatpak**.
 
 <p align="center">
   <img src="assets/screenshots/dock.png" alt="Gmail Notifier icon running on Linux Dock" height="320" />
   &nbsp;&nbsp;&nbsp;
   <img src="assets/screenshots/settings.png" alt="Gmail Notifier Settings (GNOME Adwaita Light)" height="320" />
 </p>
+
+## Inspiration & Credits
+
+Gmail Notifier was built from scratch in native Rust to bring a fast, low-footprint, distraction-free Gmail desktop companion to Linux — with native Dock unread badges, a minimalist System Tray icon, clickable desktop notifications, and automatic GNOME Adwaita Light / Dark styling.
+
+Gmail Notifier is an **independent open-source project** and is not affiliated with, endorsed by, or sponsored by Google LLC.
+
+This project was generated using the **[Antigravity](https://antigravity.google/)** AI development tool.
 
 ## Features
 
@@ -28,6 +37,7 @@ This project was generated using the **[Antigravity](https://antigravity.google/
 
 Core logic is cleanly separated from the UI (`src/lib.rs`), making it easy to swap the frontend (e.g. Tauri, GTK4, Iced) or add multi-account / IMAP IDLE support later:
 
+- `src/main.rs` — CLI entry point, single-instance D-Bus check, background Tokio monitor thread, and Dock anchor window bootstrap
 - `src/config.rs` — Configuration (`~/.config/gmail-notifier/config.json`, including `auth_mode`) and OAuth2 tokens (`tokens.json`, created atomically with `0600` permissions). App Passwords are **never** stored in `config.json`.
 - `src/secrets.rs` — Linux Secret Service (`org.freedesktop.secrets`) client over `zbus` for encrypted, write-only App Password storage
 - `src/gmail/` — OAuth2 PKCE flow (`oauth.rs`), Gmail REST API client (`api.rs`), and read-only IMAP over TLS client (`imap.rs`)
@@ -35,6 +45,19 @@ Core logic is cleanly separated from the UI (`src/lib.rs`), making it easy to sw
 - `src/ipc.rs` — Single-instance D-Bus service (`io.github.gmail_notifier.App`) and daemon/UI IPC
 - `src/monitor.rs` — Async background monitoring loop
 - `src/ui.rs` — Dock preview card & dedicated Settings dialog (Adwaita Light/Dark CSD)
+- `assets/` & `packaging/` — Freedesktop `.desktop`, AppStream metainfo, Papirus-inspired SVG/PNG icons, AppImage builder, and Flatpak manifest/bundle scripts
+
+### CLI Options
+
+| Command                              | Action                                                 |
+| ------------------------------------ | ------------------------------------------------------ |
+| `gmail-notifier`                     | Start the app (minimized in the Dock if already signed in) |
+| `gmail-notifier --open-gmail`        | Open Gmail in the default browser                      |
+| `gmail-notifier --settings`          | Open or focus the Settings dialog                      |
+| `gmail-notifier --check`             | Trigger an immediate email check                       |
+| `gmail-notifier --quit`              | Stop Gmail Notifier                                    |
+| `gmail-notifier --install-desktop`   | Install/update the Dock `.desktop` entry and icon      |
+| `gmail-notifier --uninstall-desktop` | Remove the Dock `.desktop` entry, icon, and autostart  |
 
 ---
 
@@ -62,28 +85,22 @@ Your App Password is verified against `imap.gmail.com:993` and saved directly in
 
 ---
 
-## 2. Build & Run from Source
+## 2. Development & Run from Source
+
+No C `-dev` libraries are required — only a standard Rust toolchain (`cargo`):
 
 ```bash
-cargo build --release
+cargo test                  # Run unit tests (config, IMAP/REST parsing, keyring normalization, desktop integration)
+cargo run                   # Launch Gmail Notifier in development mode
+cargo build --release       # Build optimized release binary at target/release/gmail-notifier
 ./target/release/gmail-notifier
 ```
 
 On first launch (when not yet signed in), the **Settings** dialog opens automatically on the **Account** tab so you can choose **App Password** or **OAuth2**. After signing in, click **Save settings** and close Settings — monitoring continues in the Dock and System Tray.
 
-### CLI Options
-
-- `gmail-notifier` — Start the app (minimized in the Dock if already signed in)
-- `gmail-notifier --open-gmail` — Open Gmail in the default browser
-- `gmail-notifier --settings` — Open the Settings dialog
-- `gmail-notifier --check` — Trigger an immediate email check
-- `gmail-notifier --quit` — Stop Gmail Notifier
-- `gmail-notifier --install-desktop` — Install/update the Dock `.desktop` entry and icon
-- `gmail-notifier --uninstall-desktop` — Remove the Dock `.desktop` entry, icon, and autostart
-
 ---
 
-## 3. Packaging: AppImage & Flatpak
+## 3. Packaging: Linux AppImage & Flatpak
 
 ### AppImage (Recommended with Gear Lever)
 
@@ -93,8 +110,12 @@ On first launch (when not yet signed in), the **Settings** dialog opens automati
 
 Produces `target/Gmail_Notifier-x86_64.AppImage`.
 
-1. Open the `.AppImage` with **Gear Lever** (drag & drop or *Right-click → Open With → Gear Lever*) and click **Move to the app menu**.
-2. Pin **Gmail Notifier** to your Dock — the app automatically matches Gear Lever's `.desktop` entry so the pinned icon, running indicator, and unread badge stay unified without duplicates.
+1. Make it executable and run it directly:
+   ```bash
+   chmod +x target/Gmail_Notifier-x86_64.AppImage
+   ./target/Gmail_Notifier-x86_64.AppImage
+   ```
+2. Or open the `.AppImage` with **Gear Lever** (*Right-click → Open With → Gear Lever*) and click **Move to the app menu**. Pin **Gmail Notifier** to your Dock — the app automatically matches Gear Lever's `.desktop` entry so the pinned icon, running indicator, and unread badge stay unified without duplicates.
 
 ### Flatpak (Single-File `.flatpak` Bundle)
 
@@ -105,10 +126,12 @@ flatpak install --user target/Gmail_Notifier-x86_64.flatpak
 
 A standard `flatpak-builder` manifest is also included at `packaging/io.github.gmail_notifier.App.yml`.
 
-> **Note for stock GNOME (Debian/Fedora):**
+> **Note for stock GNOME (Debian / Fedora):**
 >
 > - To display **Dock unread badges**, enable **Dash to Panel** or **Dash to Dock** (or Ubuntu Dock).
 > - To display the **System Tray icon**, enable **AppIndicator and KStatusNotifierItem Support**.
+
+---
 
 ## License
 
