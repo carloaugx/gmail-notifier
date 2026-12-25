@@ -8,8 +8,8 @@ use crate::gmail::imap;
 use crate::gmail::oauth::run_oauth_login;
 use crate::gmail::GMAIL_WEB_URL;
 use crate::ipc::{
-    call_daemon_bool, call_daemon_test_notification, fetch_daemon_status, DaemonCommand,
-    DaemonStatus,
+    call_daemon_bool, call_daemon_set_snooze, call_daemon_test_notification,
+    fetch_daemon_status_with, DaemonCommand, DaemonStatus,
 };
 use crate::monitor::{UiBridge, WindowDirective};
 use crate::secrets;
@@ -17,6 +17,7 @@ use eframe::egui;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
 // ============================================================================
 // System Theme, Fonts & GNOME Adwaita (libadwaita) Styling + Widgets
@@ -1020,6 +1021,7 @@ enum UiAsyncEvent {
     OAuthError(String),
     ImapSaveSuccess(String),
     ImapSaveError(String),
+    UpdateCheckResult(Result<Option<(String, String)>, String>),
 }
 
 struct SettingsDialogApp {
@@ -1036,6 +1038,8 @@ struct SettingsDialogApp {
     editing_imap_password: bool,
     imap_password_input: String,
     imap_in_progress: bool,
+    update_check_in_progress: bool,
+    available_update: Option<(String, String)>,
     status_banner: Option<(bool, String)>,
     events: Arc<Mutex<Vec<UiAsyncEvent>>>,
     has_local_tokens: bool,
@@ -1086,6 +1090,8 @@ impl SettingsDialogApp {
             editing_imap_password: !has_imap_password,
             imap_password_input: String::new(),
             imap_in_progress: false,
+            update_check_in_progress: false,
+            available_update: None,
             cfg,
             show_secret: false,
             json_import_input: String::new(),
@@ -1128,8 +1134,18 @@ impl SettingsDialogApp {
                 DaemonCommand::OpenGmail => {
                     let _ = rt.block_on(call_daemon_bool("OpenGmail"));
                 }
+                DaemonCommand::OpenUrl(url) => {
+                    let _ = open::that(url);
+                }
                 DaemonCommand::TestNotification { play_sound } => {
                     let _ = rt.block_on(call_daemon_test_notification(play_sound));
+                }
+                DaemonCommand::SetSnooze { minutes } => {
+                    let arg = match minutes {
+                        Some(m) => m as i32,
+                        None => -1,
+                    };
+                    let _ = rt.block_on(call_daemon_set_snooze(arg));
                 }
                 DaemonCommand::Quit => {
                     let _ = rt.block_on(call_daemon_bool("Quit"));
@@ -1170,6 +1186,27 @@ impl SettingsDialogApp {
                 UiAsyncEvent::ImapSaveError(err) => {
                     self.imap_in_progress = false;
                     self.status_banner = Some((false, err));
+                }
+                UiAsyncEvent::UpdateCheckResult(res) => {
+                    self.update_check_in_progress = false;
+                    match res {
+                        Ok(Some((tag, url))) => {
+                            self.status_banner =
+                                Some((true, format!("New version {tag} is available!")));
+                            self.available_update = Some((tag, url));
+                        }
+                        Ok(None) => {
+                            self.available_update = None;
+                            self.status_banner = Some((
+                                true,
+                                format!("You are up to date (v{}).", env!("CARGO_PKG_VERSION")),
+                            ));
+                        }
+                        Err(err) => {
+                            self.status_banner =
+                                Some((false, format!("Update check failed: {err}")));
+                        }
+                    }
                 }
             }
         }
@@ -1251,8 +1288,9 @@ impl SettingsDialogApp {
             self.status_banner = Some((false, "Please enter a valid Gmail address.".into()));
             return;
         }
-        let raw_password = std::mem::take(&mut self.imap_password_input);
+        let raw_password = Zeroizing::new(std::mem::take(&mut self.imap_password_input));
         let password = secrets::normalize_app_password(&raw_password);
+        drop(raw_password);
         if password.is_empty() {
             self.status_banner = Some((false, "Please enter your Gmail App Password.".into()));
             return;
@@ -1308,6 +1346,28 @@ impl SettingsDialogApp {
         self.status_banner = Some((true, "App password removed from system keyring.".into()));
     }
 
+    fn start_update_check(&mut self, ctx: egui::Context) {
+        if self.update_check_in_progress {
+            return;
+        }
+        self.update_check_in_progress = true;
+        self.status_banner = Some((true, "Checking GitHub for updates...".into()));
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            let res = rt.block_on(check_latest_github_release());
+            if let Ok(mut guard) = events.lock() {
+                guard.push(UiAsyncEvent::UpdateCheckResult(res));
+            }
+            ctx.request_repaint();
+        });
+    }
+
     fn draw_header_tabs(&mut self, ui: &mut egui::Ui, header_rect: egui::Rect) {
         let track_w = 276.0;
         let track_h = 30.0;
@@ -1357,10 +1417,20 @@ impl SettingsDialogApp {
         adwaita_card_frame(&p, 14).show(ui, |ui| {
             ui.set_width(ui.available_width());
 
+            let fallback_email = match self.cfg.auth_mode {
+                AuthMode::OAuth2 => self.local_email.as_deref(),
+                AuthMode::AppPassword => {
+                    if self.has_imap_password && self.cfg.has_imap_email() {
+                        Some(self.cfg.imap_email.trim())
+                    } else {
+                        None
+                    }
+                }
+            };
             let email_label = st
                 .account_email
                 .as_deref()
-                .or(self.local_email.as_deref())
+                .or(fallback_email)
                 .unwrap_or("No account connected");
 
             ui.horizontal(|ui| {
@@ -1398,6 +1468,20 @@ impl SettingsDialogApp {
 
             if let Some(err) = &st.last_error {
                 ui.label(egui::RichText::new(format!("Details: {err}")).size(11.0).color(p.danger_fg));
+            } else if st.notifications_muted {
+                let muted_text = match (&st.muted_until, &st.last_check) {
+                    (Some(until), Some(ts)) => {
+                        format!("Last check: {ts}  •  Notifications muted until {until}")
+                    }
+                    (Some(until), None) => format!("Notifications muted until {until}"),
+                    (None, Some(ts)) => format!("Last check: {ts}  •  Notifications muted"),
+                    (None, None) => "Notifications muted".to_string(),
+                };
+                ui.label(
+                    egui::RichText::new(muted_text)
+                        .size(11.0)
+                        .color(egui::Color32::from_rgb(200, 128, 12)),
+                );
             } else if let Some(ts) = &st.last_check {
                 ui.label(
                     egui::RichText::new(format!("Last check: {ts}"))
@@ -1425,6 +1509,10 @@ impl SettingsDialogApp {
                     self.waiting_check_prev_seq = Some(st.check_seq);
                     self.send_ipc(DaemonCommand::CheckNow);
                     self.status_banner = Some((true, "Checking for new mail...".into()));
+                }
+                if st.notifications_muted && ui.button("Resume alerts").clicked() {
+                    self.send_ipc(DaemonCommand::SetSnooze { minutes: Some(0) });
+                    self.status_banner = Some((true, "Notifications resumed.".into()));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if destructive_button(ui, "Quit", &p).clicked() {
@@ -1501,7 +1589,7 @@ impl SettingsDialogApp {
             preference_row(
                 ui,
                 "Message preview snippet",
-                "Include sender and opening text in the banner",
+                "Include sender and opening text in the banner (body snippet with OAuth2)",
                 &p,
                 |ui| {
                     adwaita_switch(ui, &mut self.cfg.show_snippet, &p);
@@ -1880,7 +1968,7 @@ impl SettingsDialogApp {
         });
     }
 
-    fn render_desktop_tab(&mut self, ui: &mut egui::Ui) {
+    fn render_desktop_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let p = self.palette;
 
         ui.label(bold_text("DOCK & LAUNCHER", 11.5, p.section_label));
@@ -2038,6 +2126,8 @@ impl SettingsDialogApp {
 
         adwaita_card_frame(&p, 14).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 8.0;
+
             preference_row(
                 ui,
                 "Gmail Notifier",
@@ -2060,6 +2150,41 @@ impl SettingsDialogApp {
                     }
                 },
             );
+
+            row_divider(ui, &p);
+
+            let update_desc = match &self.available_update {
+                Some((tag, _)) => format!("New version {tag} is available on GitHub"),
+                None => "Check GitHub Releases for a newer version".to_string(),
+            };
+            let update_info = self.available_update.clone();
+            let checking_updates = self.update_check_in_progress;
+            let mut trigger_check = false;
+
+            preference_row(ui, "Updates", &update_desc, &p, |ui| {
+                if let Some((tag, url)) = &update_info {
+                    if primary_button(ui, &format!("Download {tag}"), &p).clicked() {
+                        let _ = open::that(url);
+                    }
+                }
+                if ui
+                    .add_enabled(
+                        !checking_updates,
+                        egui::Button::new(if checking_updates {
+                            "Checking..."
+                        } else {
+                            "Check for updates"
+                        }),
+                    )
+                    .clicked()
+                {
+                    trigger_check = true;
+                }
+            });
+
+            if trigger_check {
+                self.start_update_check(ctx.clone());
+            }
         });
     }
 }
@@ -2204,7 +2329,7 @@ impl eframe::App for SettingsDialogApp {
                         .show(ui, |ui| match self.active_tab {
                             SettingsTab::General => self.render_general_tab(ui, ctx, &st),
                             SettingsTab::Account => self.render_account_tab(ui, ctx, &st),
-                            SettingsTab::Desktop => self.render_desktop_tab(ui),
+                            SettingsTab::Desktop => self.render_desktop_tab(ui, ctx),
                         });
                 });
 
@@ -2295,10 +2420,21 @@ pub fn run_settings_dialog() -> eframe::Result<()> {
         else {
             return;
         };
+        let mut conn_opt: Option<zbus::Connection> = None;
         loop {
-            if let Ok(st) = rt.block_on(fetch_daemon_status()) {
-                if let Ok(mut guard) = bg_status.lock() {
-                    *guard = st;
+            if conn_opt.is_none() {
+                conn_opt = rt.block_on(zbus::Connection::session()).ok();
+            }
+            if let Some(conn) = conn_opt.as_ref() {
+                match rt.block_on(fetch_daemon_status_with(conn)) {
+                    Ok(st) => {
+                        if let Ok(mut guard) = bg_status.lock() {
+                            *guard = st;
+                        }
+                    }
+                    Err(_) => {
+                        conn_opt = None;
+                    }
                 }
             }
             std::thread::sleep(Duration::from_millis(500));
@@ -2317,4 +2453,78 @@ pub fn run_settings_dialog() -> eframe::Result<()> {
             Ok(Box::new(SettingsDialogApp::new(live_status, palette)))
         }),
     )
+}
+
+#[derive(serde::Deserialize)]
+struct GitHubLatestRelease {
+    tag_name: String,
+    html_url: String,
+}
+
+async fn check_latest_github_release() -> Result<Option<(String, String)>, String> {
+    let client = reqwest::Client::builder()
+        .user_agent(format!("gmail-notifier-linux/{}", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let resp = client
+        .get("https://api.github.com/repos/carloaugx/gmail-notifier/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if !resp.status().is_success() {
+        return Err(format!("GitHub API returned HTTP {}", resp.status().as_u16()));
+    }
+
+    let release: GitHubLatestRelease = resp.json().await.map_err(|e| e.to_string())?;
+    let current = env!("CARGO_PKG_VERSION");
+
+    if is_newer_version(current, &release.tag_name) {
+        let safe_url = if release
+            .html_url
+            .starts_with("https://github.com/carloaugx/gmail-notifier/")
+        {
+            release.html_url
+        } else {
+            format!("{}/releases", env!("CARGO_PKG_REPOSITORY"))
+        };
+        Ok(Some((release.tag_name, safe_url)))
+    } else {
+        Ok(None)
+    }
+}
+
+fn parse_semver(raw: &str) -> Option<(u32, u32, u32)> {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let core = trimmed.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    Some((major, minor, patch))
+}
+
+fn is_newer_version(current: &str, latest: &str) -> bool {
+    match (parse_semver(current), parse_semver(latest)) {
+        (Some(cur), Some(lat)) => lat > cur,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compares_semver_versions() {
+        assert!(is_newer_version("1.0.0", "v1.0.1"));
+        assert!(is_newer_version("1.0.0", "v1.1.0"));
+        assert!(is_newer_version("0.2.0", "v1.0.0"));
+        assert!(!is_newer_version("1.0.0", "v1.0.0"));
+        assert!(!is_newer_version("1.0.0", "v0.9.9"));
+    }
 }

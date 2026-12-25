@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -26,7 +27,7 @@ pub enum AuthMode {
     AppPassword,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
     pub auth_mode: AuthMode,
@@ -116,12 +117,56 @@ impl AppConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+impl fmt::Debug for AppConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppConfig")
+            .field("auth_mode", &self.auth_mode)
+            .field("imap_email", &self.imap_email)
+            .field("client_id", &self.client_id)
+            .field(
+                "client_secret",
+                if self.client_secret.is_empty() {
+                    &"<empty>"
+                } else {
+                    &"[REDACTED]"
+                },
+            )
+            .field("poll_interval_secs", &self.poll_interval_secs)
+            .field("notifications_enabled", &self.notifications_enabled)
+            .field("play_sound", &self.play_sound)
+            .field("show_snippet", &self.show_snippet)
+            .field("primary_inbox_only", &self.primary_inbox_only)
+            .field("desktop_id", &self.desktop_id)
+            .field("open_gmail_on_dock_click", &self.open_gmail_on_dock_click)
+            .field("auto_integrate_desktop", &self.auto_integrate_desktop)
+            .finish()
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct OAuthTokens {
     pub access_token: String,
     pub refresh_token: Option<String>,
     pub expires_at: i64,
     pub account_email: Option<String>,
+}
+
+impl fmt::Debug for OAuthTokens {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthTokens")
+            .field("access_token", &"[REDACTED]")
+            .field(
+                "refresh_token",
+                if self.refresh_token.is_some() {
+                    &"Some([REDACTED])"
+                } else {
+                    &"None"
+                },
+            )
+            .field("expires_at", &self.expires_at)
+            .field("account_email", &self.account_email)
+            .finish()
+    }
 }
 
 impl OAuthTokens {
@@ -268,5 +313,24 @@ mod tests {
     fn formats_desktop_uri_cleanly() {
         let cfg = AppConfig::default();
         assert_eq!(cfg.desktop_uri(), "application://gmail-notifier.desktop");
+    }
+
+    #[test]
+    fn debug_redacts_secrets() {
+        let mut cfg = AppConfig::default();
+        cfg.client_secret = "GOCSPX-super-secret".into();
+        let cfg_dbg = format!("{cfg:?}");
+        assert!(!cfg_dbg.contains("GOCSPX-super-secret"));
+        assert!(cfg_dbg.contains("[REDACTED]"));
+
+        let tok = OAuthTokens {
+            access_token: "ya29.super-secret-access".into(),
+            refresh_token: Some("1//super-secret-refresh".into()),
+            expires_at: 999999,
+            account_email: Some("user@example.com".into()),
+        };
+        let tok_dbg = format!("{tok:?}");
+        assert!(!tok_dbg.contains("super-secret"));
+        assert!(tok_dbg.contains("[REDACTED]"));
     }
 }

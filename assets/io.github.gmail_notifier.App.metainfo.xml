@@ -27,6 +27,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.0.0" date="2026-12-25">
+      <description>
+        <p>First stable 1.0.0 release: real-time IMAP IDLE push for App Password accounts, clickable unread email previews and notification snooze (30m / 1h / indefinite) in the System Tray, on-demand Check for updates in About, plus comprehensive security and reliability hardening.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-20">
       <description>
         <p>Add Gmail App Password login via read-only IMAP over TLS (imap.gmail.com:993) as an alternative to OAuth2. App Passwords are stored securely in the Linux Secret Service keyring and are write-only in Settings.</p>

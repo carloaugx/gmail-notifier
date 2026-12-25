@@ -140,6 +140,30 @@ impl GmailClient {
         })
     }
 
+    /// Fetches message summaries in parallel for a small list of message IDs.
+    pub async fn fetch_summaries_by_ids(
+        &self,
+        cfg: &AppConfig,
+        tokens: &mut OAuthTokens,
+        ids: &[String],
+    ) -> Result<Vec<MailSummary>, GmailError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let access_token = ensure_valid_access_token(&self.http, cfg, tokens).await?;
+        let futures = ids
+            .iter()
+            .take(5)
+            .map(|id| self.fetch_message_summary(&access_token, id));
+        let mut out = Vec::new();
+        for res in join_all(futures).await {
+            if let Ok(summary) = res {
+                out.push(summary);
+            }
+        }
+        Ok(out)
+    }
+
     /// Checks unread emails in one live API call and fetches metadata in parallel only for
     /// newly arrived message IDs (not in `known_ids`) when `fetch_new_details` is true.
     pub async fn poll_unread(

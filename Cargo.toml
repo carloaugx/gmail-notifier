@@ -1,6 +1,6 @@
 [package]
 name = "gmail-notifier"
-version = "0.2.0"
+version = "1.0.0"
 edition = "2021"
 description = "Another Gmail Notifier for Linux"
 license = "MIT"
@@ -32,6 +32,7 @@ chrono = { version = "0.4", features = ["serde"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 thiserror = "2"
+zeroize = "1"
 
 [profile.release]
 opt-level = "s"

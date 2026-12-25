@@ -4,7 +4,7 @@
 
 <h1 align="center">Gmail Notifier</h1>
 
-**Gmail Notifier** — **Another Gmail Notifier for Linux**, a lightweight standalone desktop notifier written from scratch in **native Rust** (zero C `-dev` build dependencies) and packaged as a standalone **AppImage** and **Flatpak**.
+**Gmail Notifier** is a lightweight standalone desktop notifier written from scratch in **native Rust** (zero C `-dev` build dependencies) and packaged as a standalone **AppImage** and **Flatpak**.
 
 <p align="center">
   <img src="assets/screenshots/settings.png" alt="Gmail Notifier Settings - General tab" height="320" />
@@ -25,39 +25,39 @@ This project was generated using the **[Antigravity](https://antigravity.google/
 - **Dock unread badge & live sync** via D-Bus (`com.canonical.Unity.LauncherEntry`, supported by Dash to Panel, Dash to Dock, Ubuntu Dock, KDE Plasma, Plank, Cinnamon) — automatically dismisses desktop notifications once emails are read so GNOME's Notification Center and Dock badge stay in sync
 - **Dock context-menu actions** — right-click the Dock icon for **Open Gmail** (`--open-gmail`), **Settings**, **Check Now**, and **Quit**
 - **Clean Chrome + Gmail Dock hover preview** — keeps the app visibly running on the Dock while showing a clean stylized browser preview on hover (never exposing Settings or credentials)
-- **Minimalist System Tray icon** (`StatusNotifierItem`) — crisp monochrome envelope with a Discord-style red dot when unread emails arrive, plus a quick context menu (*Open Gmail*, *Check now*, *Settings*, *Quit*)
+- **Minimalist System Tray icon, unread preview & snooze** (`StatusNotifierItem`) — crisp monochrome envelope with a Discord-style red dot when unread emails arrive, clickable previews of up to 5 recent unread emails (opening the exact Gmail thread), **Mute notifications** snooze (*30 min / 1 hour / Until resumed*, dimming the tray icon while active), plus quick actions (*Open Gmail*, *Check now*, *Settings*, *Quit*)
 - **Clickable native desktop notifications with system alert sound** (`org.freedesktop.Notifications` + Freedesktop sound theme `message-new-instant`), plus a one-click transient **Test** button
 - **Two read-only authentication modes** (switchable in **Account**: **App Password | OAuth2**):
-  - **Gmail App Password (IMAP over TLS)** — no Google Cloud project required; connects read-only to `imap.gmail.com:993` (`EXAMINE INBOX` + `BODY.PEEK`), supports **Primary inbox only** (`X-GM-RAW`), and stores the password encrypted in the **Linux system keyring** (`org.freedesktop.secrets` — GNOME Keyring / KeePassXC / KWallet). Write-only in the UI: once saved, it cannot be viewed, only replaced or removed.
+  - **Gmail App Password (IMAP over TLS + real-time `IDLE`)** — no Google Cloud project required; connects read-only to `imap.gmail.com:993` (`EXAMINE INBOX` + `BODY.PEEK`), receives instant push notifications via RFC 2177 `IDLE`, supports **Primary inbox only** (`X-GM-RAW`), and stores the password encrypted in the **Linux system keyring** (`org.freedesktop.secrets` — GNOME Keyring / KeePassXC / KWallet) with zeroized memory buffers. Write-only in the UI: once saved, it cannot be viewed, only replaced or removed.
   - **OAuth2 + PKCE** — browser sign-in with the `gmail.readonly` scope, single live `in:inbox is:unread` Gmail REST query, parallel metadata fetch, and `0600` local token storage.
-- **GNOME Adwaita Light / Dark styling** — automatically follows your desktop color scheme (via XDG Desktop Portal / `gsettings`), uses your system sans-serif regular & bold fonts, features a compact tabbed Settings UI (`General | Account | Desktop`) with Adwaita pill switches, rounded CSD headerbars, an **About** card with version badge & GitHub link, and Papirus-inspired flat icons
+- **GNOME Adwaita Light / Dark styling** — automatically follows your desktop color scheme (via XDG Desktop Portal / `gsettings`), uses your system sans-serif regular & bold fonts, features a compact tabbed Settings UI (`General | Account | Desktop`) with Adwaita pill switches, rounded CSD headerbars, an **About** card with version badge, GitHub link, and on-demand **Check for updates** button, and Papirus-inspired flat icons
 - **AppImage (Gear Lever ready) & Flatpak** packaging included
 
 ## Modular Architecture
 
-Core logic is cleanly separated from the UI (`src/lib.rs`), making it easy to swap the frontend (e.g. Tauri, GTK4, Iced) or add multi-account / IMAP IDLE support later:
+Core logic is cleanly separated from the UI (`src/lib.rs`), making it easy to swap the frontend (e.g. Tauri, GTK4, Iced) or add multi-account support later:
 
 - `src/main.rs` — CLI entry point, single-instance D-Bus check, background Tokio monitor thread, and Dock anchor window bootstrap
-- `src/config.rs` — Configuration (`~/.config/gmail-notifier/config.json`, including `auth_mode`) and OAuth2 tokens (`tokens.json`, created atomically with `0600` permissions). App Passwords are **never** stored in `config.json`.
-- `src/secrets.rs` — Linux Secret Service (`org.freedesktop.secrets`) client over `zbus` for encrypted, write-only App Password storage
-- `src/gmail/` — OAuth2 PKCE flow (`oauth.rs`), Gmail REST API client (`api.rs`), and read-only IMAP over TLS client (`imap.rs`)
-- `src/desktop/` — Dock badge (`dock.rs`), Notifications with auto-reconciliation (`notify.rs`), System Tray (`tray.rs`), Procedural icons (`icon.rs`), Gear Lever / Flatpak / `.desktop` integration (`integration.rs` — ignores orphaned entries with missing `TryExec` targets)
-- `src/ipc.rs` — Single-instance D-Bus service (`io.github.gmail_notifier.App`) and daemon/UI IPC
-- `src/monitor.rs` — Async background monitoring loop
+- `src/config.rs` — Configuration (`~/.config/gmail-notifier/config.json`, including `auth_mode`) and OAuth2 tokens (`tokens.json`, created atomically with `0600` permissions, secrets redacted in `Debug`). App Passwords are **never** stored in `config.json`.
+- `src/secrets.rs` — Linux Secret Service (`org.freedesktop.secrets`) client over `zbus` for encrypted, write-only App Password storage with unlock prompt support and zeroized memory buffers
+- `src/gmail/` — OAuth2 PKCE flow (`oauth.rs`), Gmail REST API client (`api.rs`), and read-only IMAP over TLS + RFC 2177 `IDLE` client (`imap.rs`, with UTF-8 / ISO-8859-1 / Windows-1252 header decoding)
+- `src/desktop/` — Dock badge (`dock.rs`), Notifications with auto-reconciliation (`notify.rs`), System Tray with clickable unread previews (`tray.rs`), Procedural icons (`icon.rs`), Gear Lever / Flatpak / `.desktop` integration (`integration.rs` — ignores orphaned entries with missing `TryExec` targets)
+- `src/ipc.rs` — Single-instance D-Bus service (`io.github.gmail_notifier.App`) and persistent daemon/UI IPC
+- `src/monitor.rs` — Async background monitoring loop, real-time IMAP `IDLE` watcher, and unread summary cache
 - `src/ui.rs` — Dock preview card & dedicated Settings dialog (Adwaita Light/Dark CSD)
 - `assets/` & `packaging/` — Freedesktop `.desktop`, AppStream metainfo, Papirus-inspired SVG/PNG icons, AppImage builder, and Flatpak manifest/bundle scripts
 
 ### CLI Options
 
-| Command                              | Action                                                 |
-| ------------------------------------ | ------------------------------------------------------ |
+| Command                              | Action                                                     |
+| ------------------------------------ | ---------------------------------------------------------- |
 | `gmail-notifier`                     | Start the app (minimized in the Dock if already signed in) |
-| `gmail-notifier --open-gmail`        | Open Gmail in the default browser                      |
-| `gmail-notifier --settings`          | Open or focus the Settings dialog                      |
-| `gmail-notifier --check`             | Trigger an immediate email check                       |
-| `gmail-notifier --quit`              | Stop Gmail Notifier                                    |
-| `gmail-notifier --install-desktop`   | Install/update the Dock `.desktop` entry and icon      |
-| `gmail-notifier --uninstall-desktop` | Remove the Dock `.desktop` entry, icon, and autostart  |
+| `gmail-notifier --open-gmail`        | Open Gmail in the default browser                          |
+| `gmail-notifier --settings`          | Open or focus the Settings dialog                          |
+| `gmail-notifier --check`             | Trigger an immediate email check                           |
+| `gmail-notifier --quit`              | Stop Gmail Notifier                                        |
+| `gmail-notifier --install-desktop`   | Install/update the Dock `.desktop` entry and icon          |
+| `gmail-notifier --uninstall-desktop` | Remove the Dock `.desktop` entry, icon, and autostart      |
 
 ---
 

@@ -12,6 +12,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
+use zeroize::Zeroizing;
 
 const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
@@ -52,7 +53,7 @@ pub async fn run_oauth_login(cfg: &AppConfig) -> Result<OAuthTokens, GmailError>
     let port = listener.local_addr()?.port();
     let redirect_uri = format!("http://127.0.0.1:{port}/callback");
 
-    let code_verifier = generate_random_urlsafe(48);
+    let code_verifier = Zeroizing::new(generate_random_urlsafe(48));
     let code_challenge = pkce_challenge(&code_verifier);
     let state = generate_random_urlsafe(24);
 
@@ -169,10 +170,10 @@ async fn wait_for_callback(listener: TcpListener, expected_state: &str) -> Resul
     loop {
         let (mut stream, _) = listener.accept().await?;
         let mut buf = [0u8; 4096];
-        let n = stream.read(&mut buf).await?;
-        if n == 0 {
-            continue;
-        }
+        let n = match tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buf)).await {
+            Ok(Ok(n)) if n > 0 => n,
+            _ => continue,
+        };
         let req = String::from_utf8_lossy(&buf[..n]);
         let first_line = req.lines().next().unwrap_or("");
         let path = first_line.split_whitespace().nth(1).unwrap_or("/");
@@ -245,6 +246,7 @@ fn parse_token_error(status: u16, body: &str) -> GmailError {
             GmailError::OAuth(format!("{code}: {desc}"))
         }
     } else {
-        GmailError::OAuth(format!("HTTP {status}: {body}"))
+        let preview: String = body.chars().take(200).collect();
+        GmailError::OAuth(format!("HTTP {status}: {preview}"))
     }
 }
