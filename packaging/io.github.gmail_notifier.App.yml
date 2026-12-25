@@ -24,7 +24,7 @@ modules:
     build-options:
       append-path: /usr/lib/sdk/rust-stable/bin
     build-commands:
-      - cargo build --release --offline
+      - RUSTFLAGS="--remap-path-prefix=${HOME}=/build --remap-path-prefix=$(pwd)=/src" cargo build --release --offline
       - install -Dm755 target/release/gmail-notifier /app/bin/gmail-notifier
       - sed 's|^Icon=gmail-notifier|Icon=io.github.gmail_notifier.App|g; s|^StartupWMClass=gmail-notifier|StartupWMClass=io.github.gmail_notifier.App|g' assets/gmail-notifier.desktop > /app/share/applications/io.github.gmail_notifier.App.desktop
       - install -Dm644 assets/gmail-notifier.svg /app/share/icons/hicolor/scalable/apps/io.github.gmail_notifier.App.svg

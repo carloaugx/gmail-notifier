@@ -17,7 +17,8 @@ fi
 
 if [[ "${SKIP_CARGO_BUILD:-0}" != "1" ]]; then
   echo "Building release binary..."
-  cargo build --release --manifest-path "$ROOT_DIR/Cargo.toml"
+  RUSTFLAGS="--remap-path-prefix=${HOME}=/build --remap-path-prefix=${ROOT_DIR}=/src ${RUSTFLAGS:-}" \
+    cargo build --release --manifest-path "$ROOT_DIR/Cargo.toml"
 fi
 
 rm -rf "$BUILD_DIR" "$REPO_DIR" "$OUT_BUNDLE"
